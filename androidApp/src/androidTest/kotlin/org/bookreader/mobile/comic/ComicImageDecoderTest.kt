@@ -77,4 +77,31 @@ class ComicImageDecoderTest {
             assertEquals(0, scratch.listFiles()!!.size)
         }
     }
+
+    @Test fun reusedArchiveAndInMemoryDecodePreserveBudgetAndBrokenEntryRecovery() = withArchive { file, scratch ->
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        val inspected = ComicManifest.inspectWithArchive(file, hash)
+        ComicImageDecoder(file, scratch, heapBudget = 64L * 1024 * 1024, existingArchive = inspected.archive).use { decoder ->
+            decoder.decode("small.png", 1080, 1920).use { image ->
+                assertEquals(40, image.bitmap.width)
+                assertEquals(20, image.bitmap.height)
+            }
+            decoder.decode("rotated.jpg", 1080, 1920).use { image ->
+                assertEquals(20, image.bitmap.width)
+                assertEquals(40, image.bitmap.height)
+            }
+            assertEquals(0, scratch.listFiles()!!.size)
+            var rejected = false
+            try { decoder.decode("animated.png", 1080, 1920).close() } catch (_: Exception) { rejected = true }
+            assertTrue(rejected)
+            assertEquals(0L, decoder.retainedBitmapBytes)
+            decoder.decode("pages/000.png", 1080, 1920).use { image ->
+                assertEquals(1080, image.sourceWidth)
+                assertEquals(1600, image.sourceHeight)
+            }
+            assertEquals(0L, decoder.retainedBitmapBytes)
+            assertEquals(0, scratch.listFiles()!!.size)
+        }
+    }
 }

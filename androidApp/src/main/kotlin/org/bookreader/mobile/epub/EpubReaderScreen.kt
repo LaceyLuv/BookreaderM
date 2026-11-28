@@ -94,7 +94,7 @@ fun EpubReaderScreen(controller: EpubReaderController, onClose: () -> Unit, onRe
                 if (viewport != IntSize.Zero && viewport != it) controller.reflowViewport()
                 viewport = it
             }.testTag(if (ready) "epub_ready" else "epub_loading")) {
-                if (state.opened) key(controller, state.hostVersion) { AndroidFragment<EpubHostFragment>(Modifier.fillMaxSize(), onUpdate = { fragment ->
+                if (state.opened) key(controller, state.fragmentVersion) { AndroidFragment<EpubHostFragment>(Modifier.fillMaxSize(), onUpdate = { fragment ->
                     fragment.onCenterTap = { controlsVisible = !controlsVisible }
                     fragment.touchExploration = exploration
                 }) }

@@ -28,7 +28,17 @@ import org.readium.r2.streamer.parser.epub.EpubParser
 /** Publication owns the virtual container; all content comes from this one validated private ZIP. */
 @OptIn(ExperimentalReadiumApi::class)
 object SafeEpub {
-    suspend fun open(file: File, readerFont: (String) -> File? = { null }): Publication {
+    private val HTML_EXTENSIONS = setOf("html", "xhtml", "htm")
+    private val XML_EXTENSIONS = setOf("xml", "opf", "ncx", "svg")
+    private val FORBIDDEN_EXTENSIONS = setOf("js", "mjs", "wasm", "epub", "zip", "cbz")
+    private const val IN_MEMORY_PROTECTED_BUDGET = 8 * 1024 * 1024
+
+    suspend fun open(
+        file: File,
+        readerFont: (String) -> File? = { null },
+        cacheDirectory: File? = null,
+        sourceSha256: String? = null,
+    ): Publication {
         // withContext has prompt cancellation on return: retain ownership until delivery.
         var produced: Publication? = null
         try { return withContext(Dispatchers.IO) {
@@ -39,23 +49,64 @@ object SafeEpub {
         val budget = EpubResourceBudget(archive)
         require(archive.read("mimetype", 128).toString(Charsets.US_ASCII) == "application/epub+zip") { "EPUB mimetype required" }
         require("META-INF/encryption.xml" !in archive.entries && "META-INF/rights.xml" !in archive.entries) { "Encrypted EPUB unsupported" }
+        require(archive.entries.keys.none { it.startsWith("_bookreader_fonts/") }) { "Reserved reader font path" }
         for (entry in archive.entries.values) {
             checkpoint()
             val extension = entry.key.substringAfterLast('.', "").lowercase(Locale.ROOT)
-            require(extension !in setOf("js", "mjs", "wasm", "epub", "zip", "cbz")) { "Active or nested resource unsupported" }
-            if (extension in setOf("xml", "opf", "ncx", "html", "xhtml", "htm", "svg")) {
-                val bytes = archive.read(entry.key, EpubContentPolicy.MAX_MARKUP)
-                EpubContentPolicy.validateXml(bytes, extension in setOf("html", "xhtml", "htm", "svg"), entry.key)
-                if (extension in setOf("html", "xhtml", "htm"))
-                    budget.protectedMarkup(entry.key, EpubContentPolicy.protectXhtml(bytes, entry.key).size)
-            }
+            require(extension !in FORBIDDEN_EXTENSIONS) { "Active or nested resource unsupported" }
             if (extension == "css") require(entry.size <= EpubContentPolicy.MAX_MARKUP)
         }
-        val allowed = EpubPackagePolicy.validate(archive)
+
+        val diskCache = if (cacheDirectory != null && sourceSha256 != null) {
+            EpubProtectedCache(cacheDirectory, sourceSha256, archive.fingerprint())
+        } else null
+        var loadedCache = diskCache?.tryLoad(archive, ::checkpoint)
+        val allowed: Set<String>
+        val protectedSizes: Map<String, Long>
+        val inMemoryProtected = HashMap<String, ByteArray>()
+
+        if (loadedCache != null) {
+            for ((key, meta) in loadedCache.entries) {
+                checkpoint()
+                budget.protectedMarkup(key, meta.size)
+            }
+            allowed = loadedCache.allowed
+            protectedSizes = loadedCache.protectedSizes()
+        } else {
+            val sizes = HashMap<String, Long>()
+            val allProtected = if (diskCache != null) LinkedHashMap<String, ByteArray>() else null
+            var inMemoryBytes = 0
+            for (entry in archive.entries.values) {
+                checkpoint()
+                val extension = entry.key.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                if (extension in HTML_EXTENSIONS) {
+                    val bytes = archive.read(entry.key, EpubContentPolicy.MAX_MARKUP)
+                    // protectXhtml invokes parseXml -> validateXml(content=true); avoid a redundant SAX pass.
+                    val protected = EpubContentPolicy.protectXhtml(bytes, entry.key)
+                    budget.protectedMarkup(entry.key, protected.size)
+                    sizes[entry.key] = protected.size.toLong()
+                    allProtected?.put(entry.key, protected)
+                    if (inMemoryBytes + protected.size <= IN_MEMORY_PROTECTED_BUDGET) {
+                        inMemoryProtected[entry.key] = protected
+                        inMemoryBytes += protected.size
+                    }
+                } else if (extension in XML_EXTENSIONS) {
+                    val bytes = archive.read(entry.key, EpubContentPolicy.MAX_MARKUP)
+                    EpubContentPolicy.validateXml(bytes, extension == "svg", entry.key)
+                }
+            }
+            allowed = EpubPackagePolicy.validate(archive)
+            checkpoint()
+            if (diskCache != null && allProtected != null) {
+                loadedCache = diskCache.store(allowed, allProtected, ::checkpoint)
+            }
+            protectedSizes = sizes
+        }
+
         checkpoint()
-        // A new read owner must not inherit the already-completed opening coroutine's Job.
-        require(archive.entries.keys.none { it.startsWith("_bookreader_fonts/") }) { "Reserved reader font path" }
-        val container = PublicationContainer(file, allowed, readerFont)
+        // Share the already-validated BoundedZip entries with a fresh owner cancellation check so
+        // the container never inherits the opening coroutine's Job or 60s open deadline.
+        val container = PublicationContainer(archive, allowed, protectedSizes, inMemoryProtected, loadedCache, readerFont)
         var opened: Publication? = null
         try {
             val asset = ContainerAsset(Format(FormatSpecification(Specification.Epub, Specification.Zip), MediaType.EPUB, FileExtension("epub")), container)
@@ -83,9 +134,24 @@ object SafeEpub {
     }
 }
 
-private class PublicationContainer(file: File, private val allowed: Set<String>, private val readerFont: (String) -> File?) : Container<Resource> {
+/** Exposes pre-validated exact byte length so Readium's positions service avoids reading every chapter. */
+private class KnownLengthResource(
+    private val knownLength: Long,
+    private val delegate: InMemoryResource,
+) : Resource by delegate {
+    override suspend fun length(): Try<Long, ReadError> = Try.success(knownLength)
+}
+
+private class PublicationContainer(
+    validatedArchive: BoundedZip,
+    private val allowed: Set<String>,
+    private val protectedSizes: Map<String, Long>,
+    private val inMemoryProtected: MutableMap<String, ByteArray>,
+    private val diskCache: EpubProtectedCache.Loaded?,
+    private val readerFont: (String) -> File?,
+) : Container<Resource> {
     private val closed = AtomicBoolean(false)
-    private val archive = BoundedZip(file) { check(!closed.get()) { "Publication closed" } }
+    private val archive = validatedArchive.withCancellation { check(!closed.get()) { "Publication closed" } }
     override val entries: Set<Url> = archive.entries.keys.filter { it in allowed }.map { requireNotNull(Url.fromDecodedPath(it)) }.toSet()
     override fun get(url: Url): Resource? {
         if (closed.get() || url is AbsoluteUrl || java.net.URI(url.toString()).rawQuery != null) return null
@@ -121,19 +187,33 @@ private class PublicationContainer(file: File, private val allowed: Set<String>,
         }
         if (key !in allowed) return null
         val entry = archive.entries[key] ?: return null
-        return InMemoryResource(null, Resource.Properties()) {
+        val extension = key.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val isHtml = extension in setOf("html", "xhtml", "htm")
+        val knownLength = if (isHtml) protectedSizes[key] ?: entry.size else entry.size
+        val delegate = InMemoryResource(null, Resource.Properties()) {
             withContext(Dispatchers.IO) {
                 try {
                     val context = currentCoroutineContext()
                     context.ensureActive()
-                    val extension = key.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                    check(!closed.get()) { "Publication closed" }
+                    if (isHtml) {
+                        val cachedMemory = synchronized(inMemoryProtected) { inMemoryProtected[key] }
+                        if (cachedMemory != null) return@withContext Try.success(cachedMemory)
+                        if (diskCache != null) {
+                            return@withContext Try.success(diskCache.readVerified(key, context::ensureActive))
+                        }
+                    }
                     val limit = if (extension in setOf("xml", "opf", "ncx", "html", "xhtml", "htm", "svg", "css")) EpubContentPolicy.MAX_MARKUP else 64 * 1024 * 1024
                     val bytes = archive.read(entry.key, limit, context::ensureActive)
-                    Try.success(if (extension in setOf("html", "xhtml", "htm")) EpubContentPolicy.protectXhtml(bytes, key) else bytes)
+                    Try.success(if (isHtml) EpubContentPolicy.protectXhtml(bytes, key) else bytes)
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) { Try.failure(ReadError.Decoding(failure)) }
             }
         }
+        return KnownLengthResource(knownLength, delegate)
     }
-    override fun close() { closed.set(true) }
+    override fun close() {
+        closed.set(true)
+        synchronized(inMemoryProtected) { inMemoryProtected.clear() }
+    }
 }

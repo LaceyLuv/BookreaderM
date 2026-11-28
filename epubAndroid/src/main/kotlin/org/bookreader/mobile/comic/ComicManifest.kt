@@ -48,7 +48,12 @@ data class ComicManifest(val sourceSha256: String, val entryKeys: List<String>, 
     }
     fun indexOf(entryKey: String): Int = entryKeys.indexOf(entryKey)
     companion object {
-        fun inspect(file: File, sourceSha256: String, checkCancellation: () -> Unit = {}): ComicManifest {
+        data class Inspected(val manifest: ComicManifest, val archive: BoundedZip)
+
+        fun inspect(file: File, sourceSha256: String, checkCancellation: () -> Unit = {}): ComicManifest =
+            inspectWithArchive(file, sourceSha256, checkCancellation).manifest
+
+        fun inspectWithArchive(file: File, sourceSha256: String, checkCancellation: () -> Unit = {}): Inspected {
             val archive = BoundedZip(file, 2L * 1024 * 1024 * 1024, checkCancellation)
             val images = archive.entries.values.filter { entry ->
                 checkCancellation()
@@ -57,7 +62,8 @@ data class ComicManifest(val sourceSha256: String, val entryKeys: List<String>, 
                     entry.key.substringAfterLast('.', "").lowercase(Locale.ROOT) in setOf("jpg", "jpeg", "png", "webp")
             }
             require(images.isNotEmpty()) { "No supported static images" }
-            return ComicManifest(sourceSha256, images.map { it.key }.sortedWith(ComicNaturalOrder), images.any { it.legacyName })
+            val manifest = ComicManifest(sourceSha256, images.map { it.key }.sortedWith(ComicNaturalOrder), images.any { it.legacyName })
+            return Inspected(manifest, archive)
         }
     }
 }

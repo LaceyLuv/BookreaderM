@@ -33,7 +33,7 @@ interface ArchiveBookmarkAccess {
 data class EpubReaderUi(val opened: Boolean = false, val error: String? = null,
     val currentPosition: Int? = null, val totalPositions: Int? = null,
     val settings: ReaderSettings = ReaderSettings(), val settingsError: Boolean = false,
-    val settingsSaving: Boolean = false, val hostVersion: Int = 0,
+    val settingsSaving: Boolean = false, val hostVersion: Int = 0, val fragmentVersion: Int = 0,
     val query: String = "", val results: List<Locator> = emptyList(), val searching: Boolean = false,
     val searchError: Boolean = false, val bookmarks: List<Bookmark> = emptyList(), val bookmarkError: Boolean = false,
     val bookmarkCursor: BookmarkCursor? = null, val canReturn: Boolean = false, val externalUrl: String? = null, val notice: String? = null)
@@ -43,7 +43,8 @@ data class EpubReaderUi(val opened: Boolean = false, val error: String? = null,
 class EpubReaderController(val book: Book, private val file: File, private val verifySource: suspend () -> Unit,
     access: ReaderProgressAccess, parent: CoroutineScope, private val settingsAccess: ReaderSettingsAccess,
     private val bookmarkAccess: ArchiveBookmarkAccess, private val fontStore: UserFontStore,
-    annotationsAccess: org.bookreader.mobile.annotation.EpubAnnotationsAccess? = null, annotationScript: String = "") {
+    annotationsAccess: org.bookreader.mobile.annotation.EpubAnnotationsAccess? = null, annotationScript: String = "",
+    private val cacheDirectory: File? = null) {
     private val lifetime = SupervisorJob(parent.coroutineContext[Job])
     private val scope = CoroutineScope(parent.coroutineContext + lifetime)
     val progress = ArchiveProgressController(book, access, scope)
@@ -75,15 +76,30 @@ class EpubReaderController(val book: Book, private val file: File, private val v
         { progress.state.value.phase == ArchiveReaderPhase.READY && !closing }, annotationsAccess,
         EpubAnnotationBridge(annotationScript), ::validate, { navigate(it) })
     private val openJob = scope.launch {
+        val settingsDeferred = async {
+            try { settingsAccess.load(book.id) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { ReaderSettingsRead.Error }
+        }
+        val verifyDeferred = async {
+            try { verifySource(); null }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { failure }
+        }
         try {
             val initial = progress.state.first { it.phase != ArchiveReaderPhase.LOADING_PROGRESS }
             check(initial.phase == ArchiveReaderPhase.RESTORING)
-            when (val read = settingsAccess.load(book.id)) {
+            when (val read = settingsDeferred.await()) {
                 is ReaderSettingsRead.Ready -> { settingsLoaded = read.value; mutableState.update { it.copy(settings = read.value.effective) } }
                 ReaderSettingsRead.Error -> mutableState.update { it.copy(settingsError = true) }
             }
-            verifySource()
-            val opened = SafeEpub.open(file) { id -> customFont()?.takeIf { it.id == id }?.file }
+            verifyDeferred.await()?.let { throw it }
+            val opened = SafeEpub.open(
+                file = file,
+                readerFont = { id -> customFont()?.takeIf { it.id == id }?.file },
+                cacheDirectory = cacheDirectory,
+                sourceSha256 = book.sourceSha256,
+            )
             publication = opened
             currentCoroutineContext().ensureActive()
             (initial.original as? EpubLocator)?.let { validate(sdk(it)) }
@@ -91,20 +107,26 @@ class EpubReaderController(val book: Book, private val file: File, private val v
             mutableState.update { it.copy(opened = true, totalPositions = total.takeIf { count -> count > 0 }) }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { fail("EPUB 또는 저장된 위치를 열지 못했습니다. 기존 기록은 보존됩니다.") }
-        finally { if (!state.value.opened) { ownedPublication.getAndSet(null)?.close() } }
+        finally {
+            settingsDeferred.cancel()
+            verifyDeferred.cancel()
+            if (!state.value.opened) { ownedPublication.getAndSet(null)?.close() }
+        }
     }
 
     val loadedSettings: LoadedReaderSettings? get() = settingsLoaded
     fun reflowViewport() {
         if (progress.state.value.phase == ArchiveReaderPhase.READY) {
-            progress.beginReflow(); mutableState.update { it.copy(hostVersion = it.hostVersion + 1) }
+            progress.beginReflow()
+            mutableState.update { it.copy(hostVersion = it.hostVersion + 1, fragmentVersion = it.fragmentVersion + 1) }
         }
     }
     fun retrySettings() { scope.launch {
         when (val read = settingsAccess.load(book.id)) {
             is ReaderSettingsRead.Ready -> {
                 settingsLoaded = read.value; progress.beginReflow()
-                mutableState.update { it.copy(settings = read.value.effective, settingsError = false, hostVersion = it.hostVersion + 1) }
+                mutableState.update { it.copy(settings = read.value.effective, settingsError = false,
+                    hostVersion = it.hostVersion + 1, fragmentVersion = it.fragmentVersion + 1) }
             }
             ReaderSettingsRead.Error -> mutableState.update { it.copy(settingsError = true) }
         }
@@ -220,7 +242,7 @@ class EpubReaderController(val book: Book, private val file: File, private val v
             pendingJump = locator
             if (progress.state.value.phase == ArchiveReaderPhase.REFLOWING) {
                 // The old host is being removed. Let its replacement start at this request.
-                mutableState.update { it.copy(hostVersion = it.hostVersion + 1, canReturn = returnTo != null) }
+                mutableState.update { it.copy(hostVersion = it.hostVersion + 1, fragmentVersion = it.fragmentVersion + 1, canReturn = returnTo != null) }
             } else {
                 check(host?.go(locator, animated = false) == true)
                 mutableState.update { it.copy(canReturn = returnTo != null) }
@@ -301,9 +323,41 @@ class EpubReaderController(val book: Book, private val file: File, private val v
             try {
                 check(settingsAccess.save(expected, value, bookPreferences) == ReaderSettingsWrite.SAVED)
                 val read = settingsAccess.load(book.id) as? ReaderSettingsRead.Ready ?: error("Settings unavailable")
+                val previous = state.value.settings
+                val next = read.value.effective
                 settingsLoaded = read.value
-                progress.beginReflow()
-                mutableState.update { it.copy(settings = read.value.effective, hostVersion = it.hostVersion + 1, settingsError = false) }
+                val needsRecreate = previous.readingMode != next.readingMode ||
+                    previous.fontSizeSp != next.fontSizeSp ||
+                    previous.lineHeight != next.lineHeight ||
+                    previous.letterSpacingEm != next.letterSpacingEm ||
+                    previous.marginDp != next.marginDp ||
+                    previous.font != next.font ||
+                    previous.customFontId != next.customFontId ||
+                    previous.fontWeight != next.fontWeight ||
+                    previous.fontWeightValue != next.fontWeightValue ||
+                    previous.epubPublisherStyles != next.epubPublisherStyles
+                if (needsRecreate) {
+                    progress.beginReflow()
+                    mutableState.update {
+                        it.copy(
+                            settings = next,
+                            hostVersion = it.hostVersion + 1,
+                            fragmentVersion = it.fragmentVersion + 1,
+                            settingsError = false,
+                        )
+                    }
+                } else {
+                    mutableState.update {
+                        it.copy(
+                            settings = next,
+                            hostVersion = it.hostVersion + 1,
+                            settingsError = false,
+                        )
+                    }
+                    if (previous.theme != next.theme) {
+                        host?.submitPreferences(preferences())
+                    }
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { mutableState.update { it.copy(settingsError = true) } }
             finally { mutableState.update { it.copy(settingsSaving = false) } }
