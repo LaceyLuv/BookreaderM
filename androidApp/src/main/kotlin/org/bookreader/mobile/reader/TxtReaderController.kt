@@ -137,14 +137,19 @@ class TxtReaderController(
                 restoreGeneration = mutableState.value.restoreGeneration + 1)
             var failureStage = ReaderFailureStage.LOAD_PROGRESS
             var resultCode: String? = null
+            // Load settings concurrently without wrapping progress.load in async(), so coroutine
+            // stacktrace recovery never duplicates cause frames in failureDiagnostic.exceptionTypes.
+            val settingsDeferred = if (settingsAccess != null) {
+                async {
+                    try { settingsAccess.load(book.id) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { ReaderSettingsRead.Error }
+                }
+            } else null
             try {
                 val revision = requireNotNull(book.currentRevision)
-                val (settingsRead, loaded) = coroutineScope {
-                    val settingsDeferred = async { settingsAccess?.load(book.id) }
-                    val progressDeferred = async { progress.load(book.id, revision) }
-                    settingsDeferred.await() to progressDeferred.await()
-                }
-                applySettingsRead(settingsRead)
+                val loaded = progress.load(book.id, revision)
+                applySettingsRead(settingsDeferred?.await())
                 when (loaded) {
                     is ProgressReadResult.Error -> {
                         resultCode = loaded.code.name
@@ -186,6 +191,8 @@ class TxtReaderController(
                     sourceAvailability = (failure as? TxtSourceException)?.availability,
                     error = if (failure.message == "EMPTY_TXT") "내용이 없는 텍스트 파일입니다."
                         else "본문 또는 독서 기록을 열 수 없습니다. 원본과 기존 기록은 보존됩니다.") }
+            } finally {
+                settingsDeferred?.cancel()
             }
         }
     }
