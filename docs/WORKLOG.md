@@ -1,3 +1,47 @@
+## 2026-11-28 `0.8.3` (code 15) 열기·페이지 넘김 속도 4단계 구조 전면 최적화 및 서명 APK 검증
+
+사용자 승인("1단계부터 4단계까지 끝까지 완수해줘")에 따라 4개 독립 PR([PR #17](https://github.com/LaceyLuv/BookreaderM/pull/17) → [PR #18](https://github.com/LaceyLuv/BookreaderM/pull/18) → [PR #19](https://github.com/LaceyLuv/BookreaderM/pull/19) → [PR #20](https://github.com/LaceyLuv/BookreaderM/pull/20))을 단계별로 구현·CI 검증·`main` 병합 완료하고(`fc4a72f06562601d77562fdfca2a49c446fbc917`, `0.8.3`/versionCode 15/Room 9 14개 테이블·`ReaderSettingsCodec` v1 유지), 동일 영구 서명키로 `BookreaderM-0.8.3-code15-signed.apk`를 빌드·재다운로드 검증했다. 모든 보안·무결성·진행도 보호 계약(SHA-256/CRC fail-closed, 복원 완료 전 진행도 저장 금지, Room 9 스키마 유지)을 유지했다.
+
+### 단계별 구현 요약
+
+1. **1단계 — TXT 페이지 넘김 엔진 전면 개편 ([PR #17](https://github.com/LaceyLuv/BookreaderM/pull/17), `111e59e8` → `main` `d29f2235`):**
+   - `TxtPageEngine.kt`: `next()`의 페이지당 중복 `TextMeasurer.measure()` 제거(단일 패스 측정 + EOF 빈 줄 정리), 8쪽 LRU `TextLayoutResult` 캐시 및 `peekLayout(start)` 추가.
+   - `TxtReaderController.kt`: 제로-리플로우 고속 경로 `advancePage(offset)` 추가(`phase == READY` 유지, `restoreGeneration` 증가, `targetOffset`/`stableOffset` 원자 갱신, 250ms `settleJob` 병합 + 1초 주기 샘플러 + `ON_STOP`/`close` flush 유지).
+   - `ReaderGestureSurface.kt` · `TxtPageContent.kt` · `TxtReaderScreen.kt`: `AnimatedContent` 트리 파기·1프레임 되튐 제거 → 영속 `SelectionContainer`/`Text`(`testTag("reader_page")`) + `TxtPageTurnBridge` + 1:1 풀-뷰포트 GPU `Canvas.drawText` 인접 페이지 실시간 미리보기 및 40~120ms 슬라이드 마무리, 단일 탭 대기 `minOf(185L, doubleTapTimeoutMillis)` 단축(`doubleClick` 170ms 계약 보존).
+   - 신규 필수 테스트 2건 등록: `TxtReaderControllerTest.advancePageKeepsReadyCoalescesRapidTurnsAndPersistsFinalOffset` (`android-unit` 87→88), `TxtPageEngineTest.singlePassMeasurementAndLayoutCacheKeepExactBoundaries` (`android-device` 85→86).
+2. **2단계 — TXT 열기·디스크 페이지 인덱스 캐시 최적화 ([PR #18](https://github.com/LaceyLuv/BookreaderM/pull/18), `c80c0ec2` → `main` `a7a8bc93`):**
+   - `TxtCanonicalCache.kt`: `Closeable` 영속 위치지정 `FileChannel.read(buf, pos)` 도입(rename/delete·close 시 정리), 백그라운드 인덱싱용 락-프리 `readRangeIndependent`, UAX #29 ASCII/LF 고속 경로, 128 KiB 버퍼·60ms 스냅샷 스로틀, 재열기 시 백그라운드 SHA-256 검증 중에도 캐시된 저장 페이지를 즉시 표시하는 `knownLength` 발행(세션 활성화 `restored()`는 `cache.complete == true` 엄격 유지).
+   - `TxtReaderController.kt`: `settingsAccess.load`를 `progress.load`와 병렬 실행(`progress.load` 예외 체인 무변형 직접 호출).
+   - `TxtPageIndex.kt` · `TxtPageContent.kt`: SHA-256 무결성 검증·최대 24파일 LRU 디스크 페이지 인덱스 캐시(`cacheDir/page-index/`) 및 캐시 미스 시 150ms 지연 독립 백그라운드 빌드.
+   - 신규 필수 테스트 2건 등록(`android-unit` 88→90): `TxtPageIndexTest.diskCacheRoundTripsRejectsCorruptionAndEvictsOldestEntries`, `TxtCanonicalCacheTest.reopenPublishesKnownLengthBeforeCompletionAndSupportsIndependentReads`.
+3. **3단계 — EPUB·만화 열기 및 페이지 넘김 최적화 ([PR #19](https://github.com/LaceyLuv/BookreaderM/pull/19), `5411a343` → `main` `65196ddf`):**
+   - `BoundedZip.kt`: Central Directory 순차 일괄 읽기 + `localOffset` 오름차순 Local Header 순차 검증 2패스 개편(모든 ZIP 보안·중복·오버랩·CRC 검사 유지), O(1) `withCancellation()` 공유, 결정적 `fingerprint()`.
+   - `SafeEpub.kt` · `EpubProtectedCache.kt`: 중복 `BoundedZip` 생성 및 `protectXhtml` 앞 중복 `validateXml` 제거, `KnownLengthResource`로 Readium `positionsByReadingOrder()`의 전 챕터 재파싱 제거(~1ms 완료), 불투명 해시 파일명·SHA-256 무결성 검증·12권/64 MiB LRU 보호 XHTML 디스크 캐시 추가(변조 시 fail-closed).
+   - `EpubReaderController.kt` · `EpubReaderScreen.kt` · `AndroidStores.kt`: 설정 로드·원본 해시 검증 병렬화, `fragmentVersion` 분리로 테마(`submitPreferences`)·집중 모드·전환 효과 변경 시 WebView 재생성 제거.
+   - `ComicManifest.kt` · `ComicImageDecoder.kt` · `ComicReaderController.kt`: `inspectWithArchive`로 검증된 `BoundedZip`을 디코더 세션 전체에서 1회만 검증·재사용(페이지당 ZIP 디렉터리 재스캔 제거), 8 MiB 이하 정적 이미지 인메모리 검증·디코드(임시 파일 플래시 I/O 제거, 초과 시 기존 임시 스풀 폴백), `bitmapBudget / 4` 한도 내 인접 페이지(`next1`, `prev1`) 바운디드 프리페치·소유권 이관·종료 정리, 집중 모드/전환 효과 변경 시 불필요한 리플로우 제거.
+   - 신규 필수 테스트 3건 등록: `BoundedZipTest.withCancellationSharesValidatedDirectoryAndFingerprintDetectsMutations`, `EpubProtectedCacheTest.protectedCacheRoundTripsVerifiesIntegrityAndInvalidatesOnTamper` (`epub-unit` 17→19), `ComicImageDecoderTest.reusedArchiveAndInMemoryDecodePreserveBudgetAndBrokenEntryRecovery` (`android-device` 86→87).
+4. **4단계 — R8 릴리스 최적화·ART Baseline Profile·`0.8.3` 패키징 ([PR #20](https://github.com/LaceyLuv/BookreaderM/pull/20), `878db82d` → `main` `fc4a72f0`):**
+   - `androidApp/build.gradle.kts` · `androidApp/proguard-rules.pro`: `release`에 `isMinifyEnabled = true` · `isShrinkResources = true` + `proguard-android-optimize.txt` 적용, Readium 3.1.2(`@JavascriptInterface`/WebView/Navigator/Publication)·Room KMP·`kotlinx.serialization`·`EpubHostFragment`·`ViewBinding`·`ProfileInstallerInitializer` 보존 규칙 작성, `versionCode = 15` / `versionName = "0.8.3"` 반영.
+   - `androidApp/src/main/baseline-prof.txt` · `gradle/libs.versions.toml` · `third-party-notices.txt`: 콜드 스타트·서재·Room·TXT/EPUB/만화 핫패스 ART Baseline Profile 작성 및 `androidx.profileinstaller:1.4.1` 명시 고정(추가 권한 0건).
+   - `scripts/ci-check.sh` · `.github/workflows/build-signed-apk.yml`: `:androidApp:assembleRelease` + `audit-apk.py --unsigned` + `assets/dexopt/baseline.prof` 비어있지 않음 + `mapping.txt` + 핵심 7개 R8 보존 심볼(`R2BasicWebView`, `onDragStart`, `getViewportWidth`, `EpubHostFragment`, `BookReaderDatabase_Impl`, `BoundedEpubSearchService`, `ProfileInstallerInitializer`) 자동 검증 추가.
+
+### 보존된 중간 실패 및 환경 차단
+
+- **`FAIL` (보존, 기존 비연관 플래키) — 1단계 Push Checks `46152110247`:** `AppViewModelTest.readFailureRemainsErrorAndRetryCanLoadEmpty`에서 `kotlinx.coroutines.test.UncaughtExceptionsBeforeTest` 발생(PR Checks `46152114267`는 232/232 PASS, `46152110247` 재실행 PASS).
+- **`FAIL` (보존 → 수정) — 2단계 `7f49750b` PR Checks `46154005536` (`15266873330`) & Push Checks `46154000994`:** `TxtReaderController.retry()`에서 `progress.load`를 `coroutineScope { async { ... } }`로 감싸 코루틴 스택복구 시 예외 체인이 `[IllegalStateException, IllegalStateException, IOException]`으로 중복돼 `TxtReaderControllerTest.thrownLoadFailureKeepsBoundedCauseTypesAndNeverIncludesMessages` 1건 실패(89/90 PASS) → `c80c0ec2`에서 `settingsAccess.load`만 `async`로 병렬 실행하고 `progress.load`는 직접 호출하도록 수정해 해결.
+- **`BLOCKED_ENV` (보존) — `0.8.3` 서명 APK 1·2차 시도 `46161433044` / `46161583515`:** 외부 KSP 플러그인 저장소(`com.google.devtools.ksp:2.2.20-2.0.3`) 일시 조회 실패(37초, 임시 키스토어 즉시 삭제 확인) → 3차 `46161754690`에서 정상 PASS.
+
+### 직접 대조한 최종 검증 결과 (1~4단계 및 `0.8.3` 서명 APK)
+
+- **1단계 (`PR #17`, `111e59e8` → `d29f2235`):** PR Checks `46152114267` (`15266985084`) **232/0/0/0 PASS** · PR Device `46152114292` (1차 3/3 PASS: API 26 `15266900858` · API 34 `15266986458` · API 36 `15267310395` 각각 **86/0/0/0 + host 8/0/0/0**, 5개 `absent` 확인) · `main` Push Device `46153718687` 3/3 PASS.
+- **2단계 (`PR #18`, `c80c0ec2` → `a7a8bc93`):** PR Checks `46155396585` (`15267183454`) **234/0/0/0 PASS** (`androidApp` 90, `shared` 122, `epubAndroid` 17, `enospc` 5) · PR Device `46155396617` (3/3 PASS: API 26 `15267563588` · API 34 `15268086685` · API 36 `15267853501` 각각 **86/0/0/0 + host 8/0/0/0**, `absent` 확인).
+- **3단계 (`PR #19`, `5411a343` → `65196ddf`):** PR Checks `46157932229` (`15268901744`) **236/0/0/0 PASS** (`androidApp` 90, `shared` 122, `epubAndroid` 19, `enospc` 5) · PR Device `46157932234` (1차 3/3 PASS: API 26 `15268158539` · API 34 `15268568308` · API 36 `15269022670` 각각 **87/0/0/0 + host 8/0/0/0**, `absent` 확인).
+- **4단계 (`PR #20`, `878db82d` → `fc4a72f0`):** PR Checks `46159914914` (`15269239260`) **236/0/0/0 PASS** + `assembleRelease` R8/Baseline Profile/unsigned 감사 PASS(`11,068,246` bytes, `dex_count = 1`, `baseline.prof = 8,154` bytes) · `main` Push Checks `46161430869` PASS · PR Device `46159914886` (1차 3/3 PASS: API 26 `15269373626` · API 34 `15270150925` · API 36 `15270161139` 각각 **87/0/0/0 + host 8/0/0/0**, `absent` 확인).
+- **서명 Release APK 실행 `46161754690` (`fc4a72f06562601d77562fdfca2a49c446fbc917`, job `141030400080`, `PASS`):**
+  - 아티팩트 `BookreaderM-signed-release-apk` (ID `15269532979`, ZIP `8,082,626` bytes, `sha256:6f41945ad99bf64c779de08dbdc735abc853703f592e1409d57e7a77f84ef7d5`, 공개 Release 미게시).
+  - 재다운로드 직접 대조 PASS: `BookreaderM-0.8.3-code15-signed.apk` (**`11,084,630` bytes**, `sha256:a6398fa0e35293e0bbe2561d9af4ae121e3f69287c00ab9f0c7a4ae09120b36c`), 인증서 SHA-256 `c86301d1b3556040d5d1edda2e5755514387ff7fea4a1954785fa1c178d62537`(`0.8.0`·`0.8.1`·`0.8.2`와 동일), `r8_minified = true`, `dex_count = 1`, `baseline_profile_bytes = 8,154`, v2/v3·4 ABI/8 ELF 및 ZIP 16KB 정렬·권한·비디버그·7개 핵심 R8 DEX 심볼 감사 모두 `PASS`.
+- **`NOT_RUN` / `BLOCKED_ENV`:** 본 VM 로컬 `./scripts/doctor.sh`는 JDK 17 미설치(`BLOCKED_ENV`). 실제 스마트폰 업데이트 설치·실기기 체감 열기/넘김 프레임·TalkBack·16KB 실제 OS·공개 스토어 출시는 `NOT_RUN`(`BLOCKED` 유지).
+
 ## 2026-11-28 `0.8.2` (code 14) 글자 굵기 세분화 조절(100~900 · 50 단위) 및 서명 APK 검증
 
 사용자 요청("글씨 굵기를 직접 세분화해서 조절할 수 있게 해줘")에 따라 [PR #15](https://github.com/LaceyLuv/BookreaderM/pull/15)(브랜치 `gemini/granular-font-weight`, 커밋 `faa4023b1a47abb88b01c1a6b04b9f7418b883a1` → `main` 병합 `3cf5558ff3914833c7e23cd14624b6b7a81a2195`, `0.8.2`/versionCode 14/Room 9 14개 테이블·`ReaderSettingsCodec` v1 유지)을 구현·검증·병합하고 동일 영구 서명키로 `BookreaderM-0.8.2-code14-signed.apk`를 빌드·재다운로드 검증했다.

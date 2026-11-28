@@ -1,6 +1,16 @@
 # Android 검증 매트릭스 — 2026-10-17
 
-## 2026-11-28 최신 — `0.8.2` (code 14) 글자 굵기 세분화 조절(100~900 · 50 단위)
+## 2026-11-28 최신 — `0.8.3` (code 15) 4단계 열기·페이지 넘김 속도 최적화 · R8 · ART Baseline Profile
+
+- [작업 기록](WORKLOG.md), [최신 인계](SESSION_HANDOFF.md), [설치 안내](INSTALLABLE_APK.md)를 우선한다.
+- `0.8.3`(versionCode 15, Room 9, 14 테이블 유지) 기준 `main` 최종 병합 `fc4a72f06562601d77562fdfca2a49c446fbc917`([PR #17](https://github.com/LaceyLuv/BookreaderM/pull/17)·[PR #18](https://github.com/LaceyLuv/BookreaderM/pull/18)·[PR #19](https://github.com/LaceyLuv/BookreaderM/pull/19)·[PR #20](https://github.com/LaceyLuv/BookreaderM/pull/20)):
+  - 원격 빌드·단위·실제 ENOSPC·R8/Baseline Profile 감사(`BookReader Mobile Checks` PR `46159914914`, `15269239260` · `main` Push `46161430869`): 원본 XML **236/0/0/0 PASS**(`androidApp` 90, `shared` 122, `epubAndroid` 19, 실제 8 MiB tmpfs `enospc` 5 + `assembleDebug`·`assembleRelease` R8·`lintDebug` `warningsAsErrors=true`·`assembleDebugAndroidTest`·`audit-apk.py --unsigned`·`baseline.prof`·핵심 7개 DEX 심볼·Room 9).
+  - 원격 기기 매트릭스(`BookReader Mobile Device Tests` PR `46159914886`, 1차 시도 3/3 PASS): API 26(`15269373626`)·API 34(`15270150925`)·API 36(`15270161139`) 각각 원본 XML **connected 87/0/0/0 + host 8/0/0/0 PASS**(5개 외부 `force-stop` `absent` 확인, 실패·오류·건너뜀 0).
+  - 1~4단계 신규 필수 테스트 7건(`TxtReaderControllerTest` +1, `TxtPageEngineTest` +1, `TxtPageIndexTest` +1, `TxtCanonicalCacheTest` +1, `BoundedZipTest` +1, `EpubProtectedCacheTest` +1, `ComicImageDecoderTest` +1)을 `scripts/required-tests.json`에 등록했다(`android-unit` 90, `epub-unit` 19, `android-device` 87).
+  - 서명 Release APK(`46161754690`, 아티팩트 `15269532979`, `BookreaderM-0.8.3-code15-signed.apk`, `11,084,630` bytes, `sha256:a6398fa0e35293e0bbe2561d9af4ae121e3f69287c00ab9f0c7a4ae09120b36c`)의 v2/v3·동일 인증서(`c86301d1...`)·16KB ELF/ZIP·권한·R8(`dex_count = 1`)·`baseline.prof`(`8,154` bytes)·재다운로드 대조 PASS.
+- 실제 스마트폰 업데이트 설치·실기기 열기/넘김 체감 프레임·TalkBack·16KB 실제 OS·OEM 백업·전체 corpus·독립 리뷰·공개 출시 승인은 여전히 `NOT_RUN`/`BLOCKED`다. 아래 절은 이전 시점 이력이다.
+
+## 2026-11-28 이전 — `0.8.2` (code 14) 글자 굵기 세분화 조절(100~900 · 50 단위)
 
 - [작업 기록](WORKLOG.md), [최신 인계](SESSION_HANDOFF.md), [설치 안내](INSTALLABLE_APK.md)를 우선한다.
 - `0.8.2`(versionCode 14, Room 9, 14 테이블 유지) 기준 검증 코드 `faa4023b1a47abb88b01c1a6b04b9f7418b883a1` → `main` 병합 `3cf5558ff3914833c7e23cd14624b6b7a81a2195`([PR #15](https://github.com/LaceyLuv/BookreaderM/pull/15)):

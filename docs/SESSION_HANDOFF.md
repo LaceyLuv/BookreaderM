@@ -1,4 +1,15 @@
-## 2026-11-28 최신 — `0.8.2` (code 14) 글자 굵기 세분화 조절(100~900 · 50 단위) 병합 및 서명 APK 검증 완료
+## 2026-11-28 최신 — `0.8.3` (code 15) 열기·페이지 넘김 속도 4단계 전면 최적화 병합 및 서명 APK 검증 완료
+
+- **현재 상태**: 4단계 속도 구조 개편 [PR #17](https://github.com/LaceyLuv/BookreaderM/pull/17)(TXT 제로-리플로우·1:1 GPU 스와이프, `d29f2235`) → [PR #18](https://github.com/LaceyLuv/BookreaderM/pull/18)(TXT 즉시 열기·디스크 페이지 인덱스 캐시, `a7a8bc93`) → [PR #19](https://github.com/LaceyLuv/BookreaderM/pull/19)(EPUB `KnownLengthResource`/보호 XHTML 캐시·만화 ZIP 세션 재사용/프리페치, `65196ddf`) → [PR #20](https://github.com/LaceyLuv/BookreaderM/pull/20)(R8 최적화·리소스 축소·ART Baseline Profile·`0.8.3`/code 15, `fc4a72f0`)이 모두 `BookReader Mobile Checks` **236/236 PASS**(`46159914914`, `15269239260`, R8/Baseline Profile/unsigned 감사 포함) 및 `BookReader Mobile Device Tests` API 26·34·36 각각 **connected 87/87 + host 8/8 PASS**(`46159914886`, 1차 시도 3/3 PASS)로 `main`에 병합 완료됐다. Room 9 14개 테이블·`ReaderSettingsCodec` v1 유지, 열린 Issue·PR 0건.
+- **최신 서명 Release APK (`46161754690`, 아티팩트 `15269532979`):**
+  - 바로 내려받기(로그인된 브라우저): `https://github.com/LaceyLuv/BookreaderM/actions/runs/46161754690/artifacts/15269532979`
+  - 파일: `BookreaderM-0.8.3-code15-signed.apk` (**`11,084,630` bytes** — `0.8.2` 대비 50.5% 축소, `sha256:a6398fa0e35293e0bbe2561d9af4ae121e3f69287c00ab9f0c7a4ae09120b36c`)
+  - 소스: `main` `fc4a72f06562601d77562fdfca2a49c446fbc917` (`r8_minified = true`, `dex_count = 1`, `baseline_profile_bytes = 8,154`)
+  - 영구 정식 서명 인증서 SHA-256: `c86301d1b3556040d5d1edda2e5755514387ff7fea4a1954785fa1c178d62537` (`0.8.0`·`0.8.1`·`0.8.2`와 동일 키 — 기존 앱 삭제 없이 덮어쓰기 업데이트 가능)
+  - `scripts/audit-apk.py` 서명 필수 모드·v2/v3 서명·16KB ELF/ZIP 정렬·권한·비디버그·핵심 7개 R8 DEX 심볼·재다운로드 해시 대조 모두 **PASS** ([설치 안내](INSTALLABLE_APK.md)). 공개 GitHub Release 미게시.
+- **미실행 / 다음 작업**: 실제 스마트폰 업데이트 설치 및 실기기 TXT/EPUB/만화 열기·페이지 넘김 체감 확인, 실기기 성능·TalkBack·16KB 실제 OS·공개 출시 승인은 `NOT_RUN`(`BLOCKED` 유지).
+
+## 2026-11-28 이전 — `0.8.2` (code 14) 글자 굵기 세분화 조절(100~900 · 50 단위) 병합 및 서명 APK 검증 완료
 
 - **현재 상태**: [PR #15](https://github.com/LaceyLuv/BookreaderM/pull/15)(`faa4023b` → `main` 병합 `3cf5558f`, `0.8.2`/versionCode 14/Room 9 14개 테이블·`ReaderSettingsCodec` v1 유지)이 `BookReader Mobile Checks` **231/231 PASS**(`46139684473`, 아티팩트 `15261037677`) 및 `BookReader Mobile Device Tests` API 26·34·36 각각 **connected 85/85 + host 8/8 PASS**(`46139684489`, Push `46139680540`도 3/3 PASS)를 1차 시도 통과해 `main`에 병합 완료됐다. 열린 Issue·PR은 0건이다.
 - **최신 서명 Release APK (`46141382458`, 아티팩트 `15262215920`):**

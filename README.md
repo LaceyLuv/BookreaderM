@@ -27,10 +27,10 @@ EPUB에서는 본문을 길게 누른 뒤 선택 메뉴의 **형광펜 · 메모
 **0.6.0 / a22970b**의 build175개와 API26/34/36 각각 native72+host7단계가 PASS입니다.
 [검증 원본](docs/evidence/product-quality/verified-a22970b/summary.json)을 보존했습니다.
 기존 키로 서명한 시험용 APK를 생성했으며 이전0.5.1 설치 파일도 유지합니다.
-현재 `main` 최신 버전은 글자 굵기 100~900 세밀 조절·집중 모드·페이지 좌우 스와이프·페이지 넘김 속도 개선 및 독서 기록/선택 원본 백업을 포함한 **0.8.2(versionCode 14, Room 9)**입니다.
+현재 `main` 최신 버전은 TXT·EPUB·만화 열기 및 페이지 넘김 4단계 속도 최적화(R8·ART Baseline Profile 포함), 글자 굵기 100~900 세밀 조절, 집중 모드, 페이지 좌우 스와이프 및 독서 기록/선택 원본 백업을 포함한 **0.8.3(versionCode 15, Room 9)**입니다.
 [최신 검증 결과](docs/SESSION_HANDOFF.md).
 TXT 목차·읽기 도구·빠른 설정·TXT/EPUB 형광펜·메모의 화면과 검증 결과는 [0.7.0 보고서](docs/READER_0_7.md)에 있습니다.
-최신 서명된 설치용 APK(`BookreaderM-0.8.2-code14-signed.apk`, `0.8.0`·`0.8.1`과 동일 서명키로 덮어쓰기 업데이트 가능)의 체크섬·인증서·다운로드 안내와 이전 이력은 [설치 APK 안내](docs/INSTALLABLE_APK.md)에 있습니다.
+최신 서명된 설치용 APK(`BookreaderM-0.8.3-code15-signed.apk`, `0.8.0`·`0.8.1`·`0.8.2`와 동일 서명키로 덮어쓰기 업데이트 가능)의 체크섬·인증서·다운로드 안내와 이전 이력은 [설치 APK 안내](docs/INSTALLABLE_APK.md)에 있습니다.
 
 [설치 APK 안내](docs/INSTALLABLE_APK.md)와 [다운로드 운영 방안](docs/APK_DISTRIBUTION.md)을 확인하세요.
 GitHub 릴리스 첨부와 공개 배포는 아직 완료되지 않았습니다. unsigned APK/AAB는 직접 설치용이 아닙니다.
