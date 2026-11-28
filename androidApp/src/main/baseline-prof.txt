@@ -1,0 +1,50 @@
+# ART Baseline Profile for BookReader Mobile startup, library, and TXT/EPUB/Comic reading hot paths.
+# AGP compiles this alongside Jetpack Compose/Material3/Fragment/Room library profiles into
+# assets/dexopt/baseline.prof and rewrites symbols automatically for R8 release builds.
+
+# Cold startup, Activity, ViewModel, and Library UI
+Lorg/bookreader/mobile/MainActivity;
+HSPLorg/bookreader/mobile/MainActivity**->**(**)**
+Lorg/bookreader/mobile/ui/AppViewModel;
+HSPLorg/bookreader/mobile/ui/AppViewModel**->**(**)**
+HSPLorg/bookreader/mobile/ui/AndroidStores**->**(**)**
+HSPLorg/bookreader/mobile/ui/AndroidDatabaseOwner**->**(**)**
+HSPLorg/bookreader/mobile/ui/LibraryScreen**->**(**)**
+HSPLorg/bookreader/mobile/ui/BookReaderApp**->**(**)**
+
+# Room database, repositories, settings, and locators
+Lorg/bookreader/mobile/database/BookReaderDatabase;
+Lorg/bookreader/mobile/database/BookReaderDatabase_Impl;
+HSPLorg/bookreader/mobile/database/BookReaderDatabase**->**(**)**
+HSPLorg/bookreader/mobile/repository/RoomBookRepository**->**(**)**
+HSPLorg/bookreader/mobile/repository/RoomProgressRepository**->**(**)**
+HSPLorg/bookreader/mobile/repository/RoomProgressWriter**->**(**)**
+HSPLorg/bookreader/mobile/settings/ReaderSettings**->**(**)**
+HSPLorg/bookreader/mobile/locator/LocatorCodec**->**(**)**
+
+# TXT reader open, canonical cache, page engine, disk page index, and gestures
+HSPLorg/bookreader/mobile/reader/TxtReaderController**->**(**)**
+HSPLorg/bookreader/mobile/reader/TxtCanonicalCache**->**(**)**
+HSPLorg/bookreader/mobile/reader/TxtPageEngine**->**(**)**
+HSPLorg/bookreader/mobile/reader/TxtPageIndex**->**(**)**
+HSPLorg/bookreader/mobile/reader/TxtPageContent**->**(**)**
+HSPLorg/bookreader/mobile/reader/TxtReaderScreen**->**(**)**
+HSPLorg/bookreader/mobile/reader/ReaderGestureSurface**->**(**)**
+HSPLorg/bookreader/mobile/reader/ReaderWindowEffects**->**(**)**
+HSPLorg/bookreader/mobile/reader/ArchiveProgressController**->**(**)**
+
+# EPUB reader, SafeEpub, BoundedZip, content policy, and protected cache
+HSPLorg/bookreader/mobile/epub/EpubReaderController**->**(**)**
+HSPLorg/bookreader/mobile/epub/EpubHostFragment**->**(**)**
+HSPLorg/bookreader/mobile/epub/EpubReaderScreen**->**(**)**
+HSPLorg/bookreader/mobile/epub/SafeEpub**->**(**)**
+HSPLorg/bookreader/mobile/epub/BoundedZip**->**(**)**
+HSPLorg/bookreader/mobile/epub/EpubContentPolicy**->**(**)**
+HSPLorg/bookreader/mobile/epub/EpubPackagePolicy**->**(**)**
+HSPLorg/bookreader/mobile/epub/EpubProtectedCache**->**(**)**
+
+# Comic reader, manifest, and image decoder
+HSPLorg/bookreader/mobile/comic/ComicReaderController**->**(**)**
+HSPLorg/bookreader/mobile/comic/ComicReaderScreen**->**(**)**
+HSPLorg/bookreader/mobile/comic/ComicManifest**->**(**)**
+HSPLorg/bookreader/mobile/comic/ComicImageDecoder**->**(**)**
