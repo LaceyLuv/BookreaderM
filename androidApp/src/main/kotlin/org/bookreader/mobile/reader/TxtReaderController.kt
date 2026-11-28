@@ -254,6 +254,31 @@ class TxtReaderController(
             restoreGeneration = generation) }
     }
 
+    /**
+     * Fast path for turning to an already-measured adjacent page within the active layout.
+     * Keeps READY phase (avoiding REFLOWING churn) and coalesces rapid page turns through the
+     * 250ms settle timer + 1s periodic sampler + ON_STOP/close flush.
+     */
+    @Synchronized
+    fun advancePage(offset: Long): Int? {
+        val current = mutableState.value
+        if (closing || session == null || current.phase != TxtReaderPhase.READY || !current.cache.complete ||
+            offset !in 0..current.cache.committedLength) return null
+        val generation = current.restoreGeneration + 1
+        displayedGeneration = generation
+        navigationGeneration = null
+        mutableState.update {
+            it.copy(
+                targetOffset = offset,
+                stableOffset = offset,
+                restoreGeneration = generation,
+            )
+        }
+        settleJob?.cancel()
+        settleJob = scope.launch { delay(250); persistStable() }
+        return generation
+    }
+
     fun seekToFraction(fraction: Float) {
         if (!fraction.isFinite() || closing || session == null || !state.value.cache.complete ||
             state.value.phase !in setOf(TxtReaderPhase.READY, TxtReaderPhase.REFLOWING)) return

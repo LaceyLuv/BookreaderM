@@ -47,8 +47,15 @@ class TxtPageEngine(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, TxtMeasuredPage>?) = size > MAX_CACHED_PAGES
     }
 
+    private val layouts = object : LinkedHashMap<Long, TextLayoutResult>(16, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, TextLayoutResult>?) = size > MAX_CACHED_PAGES
+    }
+
     /** Synchronous lock-safe lookup for zero-latency cached page turns on the UI thread. */
     fun peekPage(start: Long): TxtMeasuredPage? = synchronized(cacheLock) { pages[start] }
+
+    /** Synchronous lock-safe lookup for a prefetched TextLayoutResult used during GPU drag/slide drawing. */
+    fun peekLayout(start: Long): TextLayoutResult? = synchronized(cacheLock) { layouts[start] }
 
     /** Synchronous lock-safe lookup for a prefetched predecessor page ending at [end]. */
     fun peekPrevious(end: Long): TxtMeasuredPage? = synchronized(cacheLock) {
@@ -59,26 +66,27 @@ class TxtPageEngine(
         peekPage(start)?.let { return it }
         return computeMutex.withLock {
             peekPage(start)?.let { return@withLock it }
-            val (range, slice) = nextRangeWithSlice(start)
-            val measured = if (slice != null) renderWithText(range, slice) else render(range)
-            synchronized(cacheLock) { pages[range.start] = measured }
-            measured
+            val step = nextStep(start, retainPage = true)
+            step.page ?: render(step.range)
         }
     }
 
     suspend fun nextRange(start: Long): TxtPageRange = computeMutex.withLock {
-        nextRangeWithSlice(start).first
+        nextStep(start, retainPage = false).range
     }
 
-    private suspend fun nextRangeWithSlice(start: Long): Pair<TxtPageRange, String?> {
+    private class MeasuredStep(val range: TxtPageRange, val page: TxtMeasuredPage?)
+
+    private suspend fun nextStep(start: Long, retainPage: Boolean): MeasuredStep {
         require(start in 0 until length && heightPx > 0)
-        synchronized(cacheLock) { ranges[start] }?.let { return it to null }
+        synchronized(cacheLock) { ranges[start] }?.let { return MeasuredStep(it, null) }
         // An arbitrary jump creates a new local run. Keeping overlapping runs could
         // give the same end two different predecessors and make Back drift.
         synchronized(cacheLock) {
             if (ranges.isNotEmpty() && ranges.values.none { it.end == start }) {
                 ranges.clear()
                 pages.clear()
+                layouts.clear()
             }
         }
         var budget = if (adaptiveBudget) hintBudget else INITIAL_MAX_BUDGET
@@ -103,9 +111,23 @@ class TxtPageEngine(
                 val end = start + endOffset
                 check(end > start)
                 val range = TxtPageRange(start, end)
-                synchronized(cacheLock) { ranges[start] = range }
                 hintBudget = nextPowerOfTwoBudget((end - start).toInt())
-                return range to text.substring(0, endOffset)
+                val page = if (retainPage) {
+                    var actualLines = lines
+                    while (actualLines > 1 && layout.getLineStart(actualLines - 1) == endOffset) actualLines--
+                    val overflows = actualLines > 0 && layout.getLineBottom(actualLines - 1) > heightPx
+                    TxtMeasuredPage(range, text.substring(0, endOffset), actualLines, overflows)
+                } else {
+                    null
+                }
+                synchronized(cacheLock) {
+                    ranges[start] = range
+                    if (page != null) {
+                        pages[start] = page
+                        layouts[start] = layout
+                    }
+                }
+                return MeasuredStep(range, page)
             }
             check(budget < MAX_BUDGET) { "Text layout exceeds bounded page window" }
             budget *= 2
@@ -126,14 +148,13 @@ class TxtPageEngine(
             require(end in 1..length)
             val cachedRange = synchronized(cacheLock) { ranges.values.firstOrNull { it.end == end } }
             if (cachedRange != null) {
-                val measured = render(cachedRange)
-                synchronized(cacheLock) { pages[cachedRange.start] = measured }
-                return@withLock measured
+                return@withLock render(cachedRange)
             }
             synchronized(cacheLock) {
                 if (ranges.isNotEmpty() && end !in ranges) {
                     ranges.clear()
                     pages.clear()
+                    layouts.clear()
                 }
             }
             // A large jump starts a new local run. Measure only a bounded suffix for its predecessor.
@@ -164,6 +185,7 @@ class TxtPageEngine(
             synchronized(cacheLock) {
                 ranges[range.start] = range
                 pages[range.start] = page
+                layouts[range.start] = measuredLayout
             }
             page
         }
@@ -188,12 +210,13 @@ class TxtPageEngine(
     private suspend fun render(range: TxtPageRange): TxtMeasuredPage {
         val text = read(range.start, (range.end - range.start).toInt())
         check(text.length.toLong() == range.end - range.start)
-        return renderWithText(range, text)
-    }
-
-    private fun renderWithText(range: TxtPageRange, text: String): TxtMeasuredPage {
-        check(text.length.toLong() == range.end - range.start)
-        return buildMeasuredPage(range, text, measure(text))
+        val layout = measure(text)
+        val page = buildMeasuredPage(range, text, layout)
+        synchronized(cacheLock) {
+            pages[range.start] = page
+            layouts[range.start] = layout
+        }
+        return page
     }
 
     private fun buildMeasuredPage(range: TxtPageRange, text: String, layout: TextLayoutResult): TxtMeasuredPage {

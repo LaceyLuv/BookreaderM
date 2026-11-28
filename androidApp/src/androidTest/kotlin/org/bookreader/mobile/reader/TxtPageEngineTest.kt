@@ -159,4 +159,41 @@ class TxtPageEngineTest {
         assertEquals(p0, engine.previous(p1.range.start))
         assertEquals("Prefetched previous page must hit cache", readsAfterP1Prefetch, reads)
     }
+
+    @Test fun singlePassMeasurementAndLayoutCacheKeepExactBoundaries() = runBlocking {
+        lateinit var measurer: TextMeasurer
+        compose.setContent { MaterialTheme { measurer = rememberTextMeasurer(cacheSize = 0) } }
+        compose.waitForIdle()
+        val style = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 18.sp, lineHeight = 29.sp)
+        val body = buildString {
+            for (line in 0 until 240) {
+                if (line != 0) append('\n')
+                append("single-pass ").append(line.toString().padStart(4, '0'))
+                    .append(" · 한 번의 측정으로 페이지 경계와 레이아웃 캐시를 함께 확보합니다.")
+            }
+        }
+        var measureCalls = 0
+        val engine = TxtPageEngine(body.length.toLong(), 800, { start, count ->
+            body.substring(start.toInt(), minOf(body.length, start.toInt() + count))
+        }) { text ->
+            measureCalls++
+            measurer.measure(AnnotatedString(text), style, constraints = Constraints(maxWidth = 700))
+        }
+
+        val p0 = engine.next(0)
+        val callsAfterP0 = measureCalls
+        assertNotNull("Page layout must be cached on first measurement", engine.peekLayout(p0.range.start))
+
+        // Adaptive budget has converged; subsequent next() calls must measure at most once per page.
+        val p1 = engine.next(p0.range.end)
+        val callsForP1 = measureCalls - callsAfterP0
+        assertEquals("Single-pass next() must not measure the same page twice", 1, callsForP1)
+        val l1 = requireNotNull(engine.peekLayout(p1.range.start))
+        assertTrue(l1.lineCount >= p1.lines)
+        assertEquals(p1.text.length, l1.getLineEnd(p1.lines - 1, visibleEnd = false))
+
+        val p2 = engine.next(p1.range.end)
+        assertEquals("Second steady-state page must also measure once", 1, measureCalls - callsAfterP0 - callsForP1)
+        assertNotNull(engine.peekLayout(p2.range.start))
+    }
 }
