@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ensureActive
@@ -85,6 +87,7 @@ class TxtReaderController(
     private val lifetime = SupervisorJob(parentScope.coroutineContext[Job])
     private val scope = CoroutineScope(parentScope.coroutineContext + lifetime)
     private val directory = cacheDirectory
+    val cacheDir: File get() = directory
     var cache = TxtCanonicalCache(book, cacheDirectory)
         private set
     private val mutableState = MutableStateFlow(TxtReaderState())
@@ -128,15 +131,26 @@ class TxtReaderController(
             previousOpen?.cancelAndJoin()
             restoringJob?.cancelAndJoin()
             displayedGeneration = null
+            cache.close()
             cache = TxtCanonicalCache(book, directory)
             mutableState.value = TxtReaderState(phase = TxtReaderPhase.LOADING_PROGRESS,
                 restoreGeneration = mutableState.value.restoreGeneration + 1)
             var failureStage = ReaderFailureStage.LOAD_PROGRESS
             var resultCode: String? = null
+            // Load settings concurrently without wrapping progress.load in async(), so coroutine
+            // stacktrace recovery never duplicates cause frames in failureDiagnostic.exceptionTypes.
+            val settingsDeferred = if (settingsAccess != null) {
+                async {
+                    try { settingsAccess.load(book.id) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { ReaderSettingsRead.Error }
+                }
+            } else null
             try {
-                loadSettings()
                 val revision = requireNotNull(book.currentRevision)
-                when (val loaded = progress.load(book.id, revision)) {
+                val loaded = progress.load(book.id, revision)
+                applySettingsRead(settingsDeferred?.await())
+                when (loaded) {
                     is ProgressReadResult.Error -> {
                         resultCode = loaded.code.name
                         error("독서 기록을 읽을 수 없습니다. 기존 기록은 보존됩니다.")
@@ -157,7 +171,7 @@ class TxtReaderController(
                     cache.openOrBuild(managedFile, { buildContext.ensureActive() }) { snapshot ->
                         mutableState.update { old ->
                                 val available = snapshot.committedLength > old.targetOffset ||
-                                    (snapshot.complete && snapshot.committedLength == old.targetOffset)
+                                    ((snapshot.complete || snapshot.knownLength) && snapshot.committedLength == old.targetOffset)
                                 old.copy(cache = snapshot, phase =
                                     if (old.phase == TxtReaderPhase.PREPARING && available)
                                         TxtReaderPhase.RESTORING else old.phase)
@@ -177,6 +191,8 @@ class TxtReaderController(
                     sourceAvailability = (failure as? TxtSourceException)?.availability,
                     error = if (failure.message == "EMPTY_TXT") "내용이 없는 텍스트 파일입니다."
                         else "본문 또는 독서 기록을 열 수 없습니다. 원본과 기존 기록은 보존됩니다.") }
+            } finally {
+                settingsDeferred?.cancel()
             }
         }
     }
@@ -194,9 +210,13 @@ class TxtReaderController(
         cache.readRange(start, maxUnits)
     }
 
-    private suspend fun loadSettings() {
-        val access = settingsAccess ?: return
-        when (val loaded = access.load(book.id)) {
+    suspend fun rangeForIndex(start: Long, maxUnits: Int): String = withContext(Dispatchers.IO) {
+        cache.readRangeIndependent(start, maxUnits)
+    }
+
+    private fun applySettingsRead(loaded: ReaderSettingsRead?) {
+        when (loaded) {
+            null -> Unit
             is ReaderSettingsRead.Ready -> mutableState.update {
                 val reflow = it.phase in setOf(TxtReaderPhase.READY, TxtReaderPhase.REFLOWING)
                 it.copy(settings = loaded.value.effective, settingsLoaded = loaded.value, settingsError = false,
@@ -206,6 +226,11 @@ class TxtReaderController(
             }
             ReaderSettingsRead.Error -> mutableState.update { it.copy(settingsError = true) }
         }
+    }
+
+    private suspend fun loadSettings() {
+        val access = settingsAccess ?: return
+        applySettingsRead(access.load(book.id))
     }
 
     fun retrySettings() {
@@ -444,6 +469,9 @@ class TxtReaderController(
         try {
             pending.forEach { it.join() }
             flush()
-        } finally { lifetime.cancel() }
+        } finally {
+            cache.close()
+            lifetime.cancel()
+        }
     }
 }

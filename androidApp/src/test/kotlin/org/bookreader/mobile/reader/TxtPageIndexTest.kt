@@ -116,4 +116,40 @@ class TxtPageIndexTest {
         assertTrue(first.isCancelled)
         assertEquals(1, maxConcurrent.get())
     }
+
+    @Test fun diskCacheRoundTripsRejectsCorruptionAndEvictsOldestEntries() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("txt-page-index-cache-").toFile()
+        try {
+            val cache = TxtPageIndexCache(dir)
+            val index = TxtPageIndex.build(120) { minOf(120L, it + 30L) }
+            val key = TxtPageIndexCache.cacheKey("rev-1", 120L, 18f, 1080, 1920)
+            assertNull(cache.read(key, 120L))
+
+            cache.write(key, 120L, index)
+            val hit = requireNotNull(cache.read(key, 120L))
+            assertArrayEquals(index.pageStarts(), hit.pageStarts())
+
+            // Length mismatch must invalidate and remove the stale entry.
+            assertNull(cache.read(key, 121L))
+            assertFalse(java.io.File(dir, "$key.idx").exists())
+
+            // Bit-flip corruption must fail SHA-256 check and delete the corrupt cache file.
+            cache.write(key, 120L, index)
+            val file = java.io.File(dir, "$key.idx")
+            val tampered = file.readBytes().also { it[it.lastIndex] = (it[it.lastIndex].toInt() xor 0xff).toByte() }
+            file.writeBytes(tampered)
+            assertNull(cache.read(key, 120L))
+            assertFalse(file.exists())
+
+            // Cache directory stays strictly bounded to MAX_CACHED_FILES entries.
+            for (i in 0 until TxtPageIndexCache.MAX_CACHED_FILES + 5) {
+                cache.write(TxtPageIndexCache.cacheKey("evict-$i"), 120L, index)
+            }
+            val remaining = dir.listFiles { f -> f.isFile && f.name.endsWith(".idx") }.orEmpty()
+            assertTrue("Expected <= ${TxtPageIndexCache.MAX_CACHED_FILES} files, got ${remaining.size}",
+                remaining.size <= TxtPageIndexCache.MAX_CACHED_FILES)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
