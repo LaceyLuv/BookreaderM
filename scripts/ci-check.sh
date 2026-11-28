@@ -42,7 +42,7 @@ require_task() {
     exit 65
   fi
 }
-for task in assembleDebug lintDebug testDebugUnitTest assembleDebugAndroidTest; do
+for task in assembleDebug assembleRelease lintDebug testDebugUnitTest assembleDebugAndroidTest; do
   require_task androidApp "$task" "$evidence_dir/android-tasks.log"
 done
 require_task shared jvmTest "$evidence_dir/shared-tasks.log"
@@ -61,7 +61,7 @@ for folder in ('androidApp/build/test-results/testDebugUnitTest', 'shared/build/
 print(f'Removed {removed} old generated unit/shared XML reports')
 PY
 run_logged build-and-tests ./gradlew --no-daemon --console=plain --stacktrace \
-  :androidApp:assembleDebug :androidApp:lintDebug \
+  :androidApp:assembleDebug :androidApp:assembleRelease :androidApp:lintDebug \
   :androidApp:testDebugUnitTest :androidApp:assembleDebugAndroidTest :shared:jvmTest \
   :epubAndroid:testDebugUnitTest :epubAndroid:lintDebug
 run_logged android-unit-results python3 scripts/check-test-results.py \
@@ -71,6 +71,56 @@ run_logged shared-test-results python3 scripts/check-test-results.py \
 
 run_logged epub-test-results python3 scripts/check-test-results.py \
   epub-unit epubAndroid/build/test-results/testDebugUnitTest
+
+run_logged release-r8-and-profile-audit python3 - <<'PY'
+import json, os, pathlib, subprocess, zipfile
+
+apk = pathlib.Path('androidApp/build/outputs/apk/release/androidApp-release-unsigned.apk')
+if not apk.is_file():
+    apk = pathlib.Path('androidApp/build/outputs/apk/release/androidApp-release.apk')
+assert apk.is_file(), f'FAIL release APK missing: {apk}'
+mapping = pathlib.Path('androidApp/build/outputs/mapping/release/mapping.txt')
+assert mapping.is_file() and mapping.stat().st_size > 0, 'FAIL R8 mapping.txt missing'
+
+sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+evidence_dir = pathlib.Path(os.environ.get('BOOKREADER_EVIDENCE_DIR', 'build/ci-evidence'))
+audit_out = evidence_dir / 'release-apk-audit.json'
+subprocess.run([
+    'python3', 'scripts/audit-apk.py', str(apk),
+    '--unsigned', '--source-sha', sha, '--output', str(audit_out),
+], check=True)
+audit = json.loads(audit_out.read_text(encoding='utf-8'))
+assert audit['status'] == 'PASS', audit
+
+with zipfile.ZipFile(apk) as zf:
+    names = set(zf.namelist())
+    assert 'assets/dexopt/baseline.prof' in names, 'FAIL baseline.prof missing from release APK'
+    prof_bytes = len(zf.read('assets/dexopt/baseline.prof'))
+    assert prof_bytes > 0, 'FAIL baseline.prof is empty'
+    dex_names = sorted(n for n in names if n.startswith('classes') and n.endswith('.dex'))
+    assert dex_names, 'FAIL no classes*.dex in release APK'
+    all_dex = b''.join(zf.read(n) for n in dex_names)
+
+required_symbols = [
+    b'Lorg/readium/r2/navigator/R2BasicWebView;',
+    b'onDragStart',
+    b'getViewportWidth',
+    b'Lorg/bookreader/mobile/epub/EpubHostFragment;',
+    b'Lorg/bookreader/mobile/database/BookReaderDatabase_Impl;',
+    b'Lorg/bookreader/mobile/epub/BoundedEpubSearchService;',
+    b'Landroidx/profileinstaller/ProfileInstallerInitializer;',
+]
+missing = [s.decode('utf-8') for s in required_symbols if s not in all_dex]
+assert not missing, f'FAIL R8 stripped required runtime symbols: {missing}'
+print(json.dumps({
+    'status': 'PASS',
+    'apk': str(apk),
+    'apk_bytes': apk.stat().st_size,
+    'dex_count': len(dex_names),
+    'baseline_prof_bytes': prof_bytes,
+    'mapping_bytes': mapping.stat().st_size,
+}))
+PY
 
 # Schema content must be produced by Room KSP, never hand-created to pass.
 run_logged room-schema python3 - <<'PY'

@@ -13,8 +13,8 @@ android {
         applicationId = "org.bookreader.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.8.2"
+        versionCode = 15
+        versionName = "0.8.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     val releaseKeystorePath = System.getenv("BOOKREADER_KEYSTORE_PATH").orEmpty()
@@ -43,6 +43,12 @@ android {
     }
     buildTypes {
         release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -65,6 +71,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(project(":shared"))
     implementation(project(":epubAndroid"))
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.fragment.ktx)
     implementation(libs.androidx.fragment.compose)
     coreLibraryDesugaring(libs.desugar.jdk.libs)

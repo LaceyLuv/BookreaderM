@@ -93,6 +93,25 @@ jobs:
 
           with zipfile.ZipFile(apk) as zf:
               entries = zf.namelist()
+              assert 'assets/dexopt/baseline.prof' in entries, 'Missing ART baseline.prof in release APK'
+              baseline_profile_bytes = len(zf.read('assets/dexopt/baseline.prof'))
+              assert baseline_profile_bytes > 0, 'Empty ART baseline.prof in release APK'
+              dex_names = sorted(n for n in entries if n.startswith('classes') and n.endswith('.dex'))
+              assert dex_names, 'No DEX files found in release APK'
+              all_dex = b''.join(zf.read(n) for n in dex_names)
+          mapping = pathlib.Path('androidApp/build/outputs/mapping/release/mapping.txt')
+          assert mapping.is_file() and mapping.stat().st_size > 0, 'R8 mapping.txt missing'
+          required_symbols = [
+              b'Lorg/readium/r2/navigator/R2BasicWebView;',
+              b'onDragStart',
+              b'getViewportWidth',
+              b'Lorg/bookreader/mobile/epub/EpubHostFragment;',
+              b'Lorg/bookreader/mobile/database/BookReaderDatabase_Impl;',
+              b'Lorg/bookreader/mobile/epub/BoundedEpubSearchService;',
+              b'Landroidx/profileinstaller/ProfileInstallerInitializer;',
+          ]
+          missing_symbols = [s.decode('utf-8') for s in required_symbols if s not in all_dex]
+          assert not missing_symbols, f'R8 stripped required runtime symbols: {missing_symbols}'
           debug_leaks = [
               n for n in entries
               if n.startswith('assets/font-fixtures/') or 'Fixture.otf' in n or 'test-fixtures' in n or 'debug-fonts' in n
@@ -115,6 +134,9 @@ jobs:
               'certificate_sha256': cert_sha256,
               'signature_v2': True,
               'signature_v3': True,
+              'r8_minified': True,
+              'dex_count': len(dex_names),
+              'baseline_profile_bytes': baseline_profile_bytes,
               'audit_status': audit['status'],
               'abis': audit['abis'],
               'permissions': audit['permissions'],
