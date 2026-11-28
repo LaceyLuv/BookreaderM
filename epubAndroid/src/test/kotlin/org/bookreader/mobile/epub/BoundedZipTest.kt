@@ -59,4 +59,20 @@ class BoundedZipTest {
             assertThrows(IllegalArgumentException::class.java) { archive.read("body", 2000) }
         }
     }
+    @Test fun withCancellationSharesValidatedDirectoryAndFingerprintDetectsMutations() {
+        val file1 = zip("b.txt" to "second", "a.txt" to "first")
+        val file2 = zip("b.txt" to "second", "a.txt" to "changed")
+        var cancelledA = false
+        val original = BoundedZip(file1, checkCancellation = { if (cancelledA) throw InterruptedException("old") })
+        var cancelledB = false
+        val shared = original.withCancellation { if (cancelledB) throw IllegalStateException("new") }
+        cancelledA = true
+        // Shared instance uses its own cancellation callback, not the opening owner's.
+        assertEquals("first", shared.read("a.txt", 1024).toString(Charsets.UTF_8))
+        assertEquals(original.entries, shared.entries)
+        assertEquals(original.fingerprint(), shared.fingerprint())
+        assertNotEquals(original.fingerprint(), BoundedZip(file2).fingerprint())
+        cancelledB = true
+        assertThrows(IllegalStateException::class.java) { shared.read("a.txt", 1024) }
+    }
 }

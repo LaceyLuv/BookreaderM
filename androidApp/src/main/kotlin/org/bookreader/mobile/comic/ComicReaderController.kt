@@ -24,12 +24,17 @@ data class ComicReaderUi(val manifest: ComicManifest? = null, val index: Int = 0
 class ComicReaderController(val book: Book, private val file: File, private val cacheDirectory: File,
     verifySource: suspend () -> Unit, access: ReaderProgressAccess, parent: CoroutineScope,
     private val settingsAccess: ReaderSettingsAccess, private val bookmarks: ArchiveBookmarkAccess) {
+    private data class PrefetchKey(val entry: String, val width: Int, val height: Int)
+
     private val lifetime = SupervisorJob(parent.coroutineContext[Job])
     private val scope = CoroutineScope(parent.coroutineContext + lifetime)
     val progress = ArchiveProgressController(book, access, scope)
     private val mutableState = MutableStateFlow(ComicReaderUi())
     val state = mutableState.asStateFlow()
     private val decoder = AtomicReference<ComicImageDecoder?>(null)
+    private val prefetchCache = LinkedHashMap<PrefetchKey, ComicImage>()
+    @Volatile private var lastViewport: Pair<Int, Int>? = null
+    private var prefetchJob: Job? = null
     private val closeMutex = Mutex()
     private var closing = false
     private var pendingJump = false
@@ -38,44 +43,77 @@ class ComicReaderController(val book: Book, private val file: File, private val 
     var loadedSettings: LoadedReaderSettings? = null
         private set
     private var settingsJob: Job? = null
-    init { lifetime.invokeOnCompletion { decoder.getAndSet(null)?.close() } }
+    init {
+        lifetime.invokeOnCompletion {
+            clearPrefetchCache()
+            decoder.getAndSet(null)?.close()
+        }
+    }
     private val opening = scope.launch {
+        val settingsDeferred = async {
+            try { settingsAccess.load(book.id) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { ReaderSettingsRead.Error }
+        }
+        val verifyDeferred = async {
+            try { verifySource(); null }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { failure }
+        }
         try {
             val loaded = progress.state.first { it.phase != ArchiveReaderPhase.LOADING_PROGRESS }
             check(loaded.phase == ArchiveReaderPhase.RESTORING)
-            when (val settings = settingsAccess.load(book.id)) {
+            when (val settings = settingsDeferred.await()) {
                 is ReaderSettingsRead.Ready -> { loadedSettings = settings.value; mutableState.update { it.copy(settings = settings.value.effective) } }
                 ReaderSettingsRead.Error -> mutableState.update { it.copy(settingsError = true) }
             }
-            verifySource()
-            val manifest = withContext(Dispatchers.IO) {
+            verifyDeferred.await()?.let { throw it }
+            val inspected = withContext(Dispatchers.IO) {
                 val context = currentCoroutineContext()
-                val result = ComicManifest.inspect(file, book.sourceSha256, context::ensureActive)
+                val result = ComicManifest.inspectWithArchive(file, book.sourceSha256, context::ensureActive)
                 check(cacheDirectory.mkdirs() || cacheDirectory.isDirectory)
                 // Derived manifest only: rebuild from the verified source on every open.
                 // Opaque source hash binds the stable sort version; never use archive names as paths.
                 val destination = File(cacheDirectory, "${book.sourceSha256}-sort-1.json")
                 val temporary = File.createTempFile("manifest-", ".tmp", cacheDirectory)
                 try {
-                    val json = org.json.JSONObject().put("sourceSha256", result.sourceSha256).put("sortVersion", 1)
-                        .put("entryKeys", org.json.JSONArray(result.entryKeys))
+                    val json = org.json.JSONObject().put("sourceSha256", result.manifest.sourceSha256).put("sortVersion", 1)
+                        .put("entryKeys", org.json.JSONArray(result.manifest.entryKeys))
                     temporary.writeText(json.toString())
                     context.ensureActive()
                     check(temporary.renameTo(destination))
                 } finally { temporary.delete() }
                 result
             }
+            val manifest = inspected.manifest
             val original = loaded.original as? ComicLocator
             val index = original?.let { manifest.indexOf(it.payload.entryKey).also { value -> require(value >= 0) } } ?: 0
-            decoder.set(ComicImageDecoder(file, File(cacheDirectory, "decode-${book.id}")))
+            decoder.set(ComicImageDecoder(file, File(cacheDirectory, "decode-${book.id}"), existingArchive = inspected.archive))
             currentCoroutineContext().ensureActive()
             mutableState.update { it.copy(manifest = manifest, index = index) }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { progress.restorationFailed(); mutableState.update { it.copy(fatalError = true) } }
+        finally {
+            settingsDeferred.cancel()
+            verifyDeferred.cancel()
+        }
     }
     suspend fun decode(entry: String, width: Int, height: Int): ComicImage {
         check(!closing && state.value.manifest?.indexOf(entry)?.let { it >= 0 } == true)
-        return requireNotNull(decoder.get()).decode(entry, width, height)
+        lastViewport = width to height
+        val cached = synchronized(prefetchCache) {
+            prefetchCache.remove(PrefetchKey(entry, width, height))
+        }
+        if (cached != null) return cached
+        prefetchJob?.cancel()
+        val activeDecoder = requireNotNull(decoder.get())
+        // Ensure foreground decode always has full budget and never contends with stale prefetches.
+        if (activeDecoder.retainedBitmapBytes > activeDecoder.bitmapBudget / 4) {
+            clearPrefetchCache()
+        } else {
+            evictMismatchedPrefetch(width, height)
+        }
+        return activeDecoder.decode(entry, width, height)
     }
     fun anchor(): ComicLocatorPayload? = requestedAnchor ?: (progress.state.value.accepted as? ComicLocator)?.payload
     fun renderReady(entry: String, generation: Int) {
@@ -89,6 +127,84 @@ class ComicReaderController(val book: Book, private val file: File, private val 
                 visible(entry, target?.normalizedX ?: .5, target?.normalizedY ?: 0.0, true)
             }
         }
+        if (state.value.settings.readingMode == TxtReadingMode.PAGES) {
+            schedulePrefetch()
+        }
+    }
+    private fun schedulePrefetch() {
+        if (closing) return
+        val manifest = state.value.manifest ?: return
+        val viewport = lastViewport ?: return
+        val activeDecoder = decoder.get() ?: return
+        val currentIndex = state.value.index
+        val targets = listOfNotNull(
+            manifest.entryKeys.getOrNull(currentIndex + 1),
+            manifest.entryKeys.getOrNull(currentIndex - 1),
+        )
+        val keepKeys = targets.map { PrefetchKey(it, viewport.first, viewport.second) }.toSet()
+        val victims = mutableListOf<ComicImage>()
+        synchronized(prefetchCache) {
+            val iterator = prefetchCache.entries.iterator()
+            while (iterator.hasNext()) {
+                val item = iterator.next()
+                if (item.key !in keepKeys) {
+                    iterator.remove()
+                    victims += item.value
+                }
+            }
+        }
+        victims.forEach { it.close() }
+        if (targets.isEmpty()) return
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch(Dispatchers.IO) {
+            for (target in targets) {
+                ensureActive()
+                if (closing) return@launch
+                val key = PrefetchKey(target, viewport.first, viewport.second)
+                val alreadyCached = synchronized(prefetchCache) { key in prefetchCache }
+                if (alreadyCached) continue
+                if (activeDecoder.retainedBitmapBytes > activeDecoder.bitmapBudget / 4) break
+                val decoded = try {
+                    activeDecoder.decode(target, viewport.first, viewport.second)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    continue
+                }
+                val accepted = synchronized(prefetchCache) {
+                    if (closing || prefetchCache.size >= 2 || key in prefetchCache ||
+                        activeDecoder.retainedBitmapBytes > activeDecoder.bitmapBudget / 2) {
+                        false
+                    } else {
+                        prefetchCache[key] = decoded
+                        true
+                    }
+                }
+                if (!accepted) decoded.close()
+            }
+        }
+    }
+    private fun evictMismatchedPrefetch(width: Int, height: Int) {
+        val victims = mutableListOf<ComicImage>()
+        synchronized(prefetchCache) {
+            val iterator = prefetchCache.entries.iterator()
+            while (iterator.hasNext()) {
+                val item = iterator.next()
+                if (item.key.width != width || item.key.height != height) {
+                    iterator.remove()
+                    victims += item.value
+                }
+            }
+        }
+        victims.forEach { it.close() }
+    }
+    private fun clearPrefetchCache() {
+        val victims = synchronized(prefetchCache) {
+            val list = prefetchCache.values.toList()
+            prefetchCache.clear()
+            list
+        }
+        victims.forEach { it.close() }
     }
     fun visible(entry: String, x: Double, y: Double, user: Boolean) {
         if (!user || closing || progress.state.value.phase != ArchiveReaderPhase.READY) return
@@ -123,6 +239,7 @@ class ComicReaderController(val book: Book, private val file: File, private val 
     fun goIndex(index: Int, anchor: ComicLocatorPayload? = null) {
         val manifest = state.value.manifest ?: return
         if (closing || index !in manifest.entryKeys.indices || state.value.fatalError) return
+        prefetchJob?.cancel()
         requestedAnchor = anchor ?: ComicLocatorPayload(manifest.entryKeys[index], imageIndexHint = index,
             normalizedX = .5, normalizedY = 0.0)
         pendingJump = true
@@ -131,6 +248,8 @@ class ComicReaderController(val book: Book, private val file: File, private val 
     }
     fun reflow() {
         if (progress.state.value.phase == ArchiveReaderPhase.READY) {
+            prefetchJob?.cancel()
+            clearPrefetchCache()
             progress.beginReflow(); mutableState.update { it.copy(hostVersion = it.hostVersion + 1) }
         }
     }
@@ -142,8 +261,21 @@ class ComicReaderController(val book: Book, private val file: File, private val 
             try {
                 check(settingsAccess.save(expected, global, book) == ReaderSettingsWrite.SAVED)
                 val read = settingsAccess.load(this@ComicReaderController.book.id) as? ReaderSettingsRead.Ready ?: error("Settings unavailable")
-                loadedSettings = read.value; progress.beginReflow()
-                mutableState.update { it.copy(settings = read.value.effective, settingsError = false, hostVersion = it.hostVersion + 1) }
+                val previous = state.value.settings
+                val next = read.value.effective
+                loadedSettings = read.value
+                val needsReflow = previous.readingMode != next.readingMode ||
+                    previous.comicDirection != next.comicDirection ||
+                    previous.comicFit != next.comicFit ||
+                    previous.comicGapDp != next.comicGapDp
+                if (needsReflow) {
+                    prefetchJob?.cancel()
+                    clearPrefetchCache()
+                    progress.beginReflow()
+                    mutableState.update { it.copy(settings = next, settingsError = false, hostVersion = it.hostVersion + 1) }
+                } else {
+                    mutableState.update { it.copy(settings = next, settingsError = false) }
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { mutableState.update { it.copy(settingsError = true) } }
             finally { mutableState.update { it.copy(settingsSaving = false) } }
@@ -190,8 +322,8 @@ class ComicReaderController(val book: Book, private val file: File, private val 
     } }
     suspend fun close() = closeMutex.withLock {
         if (closing) return@withLock
-        closing = true; opening.cancel(); settingsJob?.cancel()
-        try { opening.join(); settingsJob?.join(); progress.close() }
-        finally { decoder.getAndSet(null)?.close(); lifetime.cancel() }
+        closing = true; opening.cancel(); settingsJob?.cancel(); prefetchJob?.cancel()
+        try { opening.join(); settingsJob?.join(); prefetchJob?.join(); progress.close() }
+        finally { clearPrefetchCache(); decoder.getAndSet(null)?.close(); lifetime.cancel() }
     }
 }

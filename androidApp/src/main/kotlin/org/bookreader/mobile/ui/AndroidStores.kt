@@ -153,7 +153,8 @@ fun androidEpubReaderFactory(context: Context): (org.bookreader.mobile.model.Boo
                 override suspend fun delete(bookId: String, id: String) = repository().delete(bookId, id)
             }, org.bookreader.mobile.reader.UserFontStore(app),
             org.bookreader.mobile.annotation.RoomEpubAnnotationsRepository(AndroidDatabaseOwner.borrow(app)),
-            app.assets.open("reader/epub-annotation-anchor.js").bufferedReader().use { it.readText() })
+            app.assets.open("reader/epub-annotation-anchor.js").bufferedReader().use { it.readText() },
+            java.io.File(app.cacheDir, "epub"))
     }
 }
 

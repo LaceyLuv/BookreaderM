@@ -1195,6 +1195,10 @@
     [
       "org.bookreader.mobile.reader.TxtPageEngineTest",
       "singlePassMeasurementAndLayoutCacheKeepExactBoundaries"
+    ],
+    [
+      "org.bookreader.mobile.comic.ComicImageDecoderTest",
+      "reusedArchiveAndInMemoryDecodePreserveBudgetAndBrokenEntryRecovery"
     ]
   ],
   "android-host": [
@@ -1297,6 +1301,14 @@
     [
       "org.bookreader.mobile.epub.EpubContentPolicyTest",
       "supplementaryTextAndAttributesRemainValidUtf8AfterCspInjection"
+    ],
+    [
+      "org.bookreader.mobile.epub.BoundedZipTest",
+      "withCancellationSharesValidatedDirectoryAndFingerprintDetectsMutations"
+    ],
+    [
+      "org.bookreader.mobile.epub.EpubProtectedCacheTest",
+      "protectedCacheRoundTripsVerifiesIntegrityAndInvalidatesOnTamper"
     ]
   ],
   "android-host-epub": [
