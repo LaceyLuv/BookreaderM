@@ -1,10 +1,14 @@
 package org.bookreader.mobile.reader
 
 import android.annotation.SuppressLint
+import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.text.BreakIterator
@@ -24,16 +28,20 @@ data class TxtCacheSnapshot(
     val fragments: List<TxtFragment> = emptyList(),
     val committedLength: Long = 0,
     val complete: Boolean = false,
+    val knownLength: Boolean = complete,
 )
 
 /** Derived cache only. The private original and database are never modified here. */
-class TxtCanonicalCache(private val book: Book, private val directory: File) {
+class TxtCanonicalCache(private val book: Book, private val directory: File) : Closeable {
     private val revision = requireNotNull(book.currentRevision)
     private val key = MessageDigest.getInstance("SHA-256").digest(revision.toByteArray())
         .joinToString("") { "%02x".format(it) }
     private val canonical = File(directory, "$key-v$VERSION.utf16")
     private val marker = File(directory, "$key-v$VERSION.index")
     private var readable: File = canonical
+    private val channelLock = Any()
+    private var openChannelFile: File? = null
+    private var openChannel: FileChannel? = null
     private var current = TxtCacheSnapshot()
     private val textLru = object : LinkedHashMap<Int, String>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, String>?): Boolean = size > 8
@@ -42,6 +50,43 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) {
     private var rangeWindowText = ""
 
     @Synchronized fun snapshot(): TxtCacheSnapshot = current
+
+    override fun close() {
+        closeChannel()
+    }
+
+    private fun closeChannel() {
+        synchronized(channelLock) {
+            runCatching { openChannel?.close() }
+            openChannel = null
+            openChannelFile = null
+        }
+    }
+
+    private fun readUtf16Bytes(target: File, byteOffset: Long, byteLength: Int): ByteArray {
+        val bytes = ByteArray(byteLength)
+        val buffer = ByteBuffer.wrap(bytes)
+        val channel = synchronized(channelLock) {
+            if (openChannel == null || openChannelFile != target || openChannel?.isOpen != true) {
+                runCatching { openChannel?.close() }
+                openChannelFile = target
+                openChannel = FileChannel.open(target.toPath(), StandardOpenOption.READ)
+            }
+            requireNotNull(openChannel)
+        }
+        var position = byteOffset
+        while (buffer.hasRemaining()) {
+            val read = channel.read(buffer, position)
+            if (read < 0) throw java.io.EOFException("Unexpected EOF in canonical cache")
+            position += read
+        }
+        return bytes
+    }
+
+    private fun decodeUtf16Le(bytes: ByteArray, charCount: Int): CharArray =
+        CharArray(charCount) { i ->
+            ((bytes[i * 2].toInt() and 255) or ((bytes[i * 2 + 1].toInt() and 255) shl 8)).toChar()
+        }
 
     /** A percentage seek lands on the same bounded grapheme boundaries as the canonical fragments. */
     @Synchronized fun anchorAtOrBefore(offset: Long): Long {
@@ -60,7 +105,8 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) {
         require(maxUnits in 1..65_536 && start in 0..current.committedLength)
         val count = minOf(maxUnits.toLong(), current.committedLength - start).toInt()
         if (count == 0) return ""
-        if (current.complete && rangeWindowText.isNotEmpty() &&
+        val canBuffer = current.complete || current.knownLength
+        if (canBuffer && rangeWindowText.isNotEmpty() &&
             start >= rangeWindowStart && start + count <= rangeWindowStart + rangeWindowText.length
         ) {
             val local = (start - rangeWindowStart).toInt()
@@ -68,18 +114,16 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) {
             require(!slice.first().isLowSurrogate()) { "Invalid canonical boundary" }
             return if (slice.last().isHighSurrogate()) slice.substring(0, slice.length - 1) else slice
         }
-        val fetch = if (current.complete) {
+        val fetch = if (canBuffer) {
             minOf(maxOf(count, 32_768).toLong(), current.committedLength - start).toInt()
         } else {
             count
         }
-        val bytes = ByteArray(fetch * 2)
-        RandomAccessFile(readable, "r").use { file -> file.seek(start * 2); file.readFully(bytes) }
-        val chars = CharArray(fetch) { i -> ((bytes[i * 2].toInt() and 255) or
-            ((bytes[i * 2 + 1].toInt() and 255) shl 8)).toChar() }
+        val bytes = readUtf16Bytes(readable, start * 2, fetch * 2)
+        val chars = decodeUtf16Le(bytes, fetch)
         require(chars.isEmpty() || !chars.first().isLowSurrogate()) { "Invalid canonical boundary" }
         val loaded = String(chars)
-        if (current.complete) {
+        if (canBuffer) {
             rangeWindowStart = start
             rangeWindowText = loaded
         }
@@ -87,18 +131,27 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) {
         return loaded.substring(0, end)
     }
 
+    /**
+     * Independent positional read for background indexing so sequential counting never contends
+     * with the foreground page reader's synchronized rolling window.
+     */
+    fun readRangeIndependent(start: Long, maxUnits: Int): String {
+        val (snap, target) = synchronized(this) { current to readable }
+        require(maxUnits in 1..65_536 && start in 0..snap.committedLength)
+        val count = minOf(maxUnits.toLong(), snap.committedLength - start).toInt()
+        if (count == 0) return ""
+        val bytes = readUtf16Bytes(target, start * 2, count * 2)
+        val chars = decodeUtf16Le(bytes, count)
+        require(chars.isEmpty() || !chars.first().isLowSurrogate()) { "Invalid canonical boundary" }
+        val end = if (chars[count - 1].isHighSurrogate()) count - 1 else count
+        return String(chars, 0, end)
+    }
+
     @Synchronized fun readFragment(index: Int): String {
         textLru[index]?.let { return it }
         val fragment = current.fragments[index]
-        val bytes = ByteArray(fragment.length * 2)
-        RandomAccessFile(readable, "r").use { file ->
-            file.seek(fragment.start * 2)
-            file.readFully(bytes)
-        }
-        val chars = CharArray(fragment.length) { position ->
-            ((bytes[position * 2].toInt() and 255) or
-                ((bytes[position * 2 + 1].toInt() and 255) shl 8)).toChar()
-        }
+        val bytes = readUtf16Bytes(readable, fragment.start * 2, fragment.length * 2)
+        val chars = decodeUtf16Le(bytes, fragment.length)
         return String(chars).also { textLru[index] = it }
     }
 
@@ -121,23 +174,28 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) {
         if (original.length() != book.sourceByteSize) throw TxtSourceException(BookAvailability.CORRUPT)
         directory.mkdirs()
         if (loadCompleted()) {
-            publish(snapshot()) // Show the bounded prefix while integrity is checked in the background.
+            publish(snapshot()) // Show the bounded prefix/target page while integrity is checked in the background.
             try { checkDigest(original, book.sourceSha256, checkCancellation, book.sourceByteSize) }
-            catch (invalid: IllegalArgumentException) { throw TxtSourceException(BookAvailability.CORRUPT) }
+            catch (invalid: IllegalArgumentException) {
+                closeChannel()
+                throw TxtSourceException(BookAvailability.CORRUPT)
+            }
             val expectedCanonical = DataInputStream(marker.inputStream().buffered()).use { input ->
                 input.readInt(); input.readUTF(); input.readUTF()
             }
             try { checkDigest(canonical, expectedCanonical, checkCancellation) }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (failure: Exception) {
+                closeChannel()
                 marker.delete()
                 canonical.delete()
                 throw failure
             }
-            synchronized(this) { current = current.copy(complete = true) }
+            synchronized(this) { current = current.copy(complete = true, knownLength = true) }
             publish(snapshot())
             return
         }
+        closeChannel()
         directory.listFiles()?.filter { it.name.startsWith("$key-") && it.name.endsWith("building") }
             ?.forEach { it.delete() }
         require(currentlyFreeBytes(directory) >= book.sourceByteSize * 2 + 64 * 1024) { "Insufficient canonical cache space" }
@@ -148,6 +206,7 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) {
         val pending = StringBuilder(MAX_FRAGMENT * 2)
         val boundaries = BreakIterator.getCharacterInstance(Locale.ROOT)
         val canonicalDigest = MessageDigest.getInstance("SHA-256")
+        var lastPublishNanos = 0L
         try {
             RandomAccessFile(temporary, "rw").use { output ->
                 synchronized(this) {
@@ -157,7 +216,20 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) {
                     rangeWindowStart = 0L
                     rangeWindowText = ""
                 }
-                fun commit(length: Int) {
+                fun findSafeSplit(): Int {
+                    val prev = pending[MAX_FRAGMENT - 1]
+                    val next = pending[MAX_FRAGMENT]
+                    // Fast UAX #29 path: LF always breaks (GB4) and two ASCII printables never join.
+                    if (prev == '\n' || (prev in ' '..'~' && next in ' '..'~')) return MAX_FRAGMENT
+                    val windowStart = (MAX_FRAGMENT - 256).coerceAtLeast(0)
+                    val windowEnd = minOf(pending.length, MAX_FRAGMENT + 64)
+                    boundaries.setText(pending.substring(windowStart, windowEnd))
+                    val relativeSplit = boundaries.preceding((MAX_FRAGMENT - windowStart) + 1)
+                    if (relativeSplit > 0) return windowStart + relativeSplit
+                    boundaries.setText(pending.toString())
+                    return boundaries.preceding(MAX_FRAGMENT + 1)
+                }
+                fun commit(length: Int, forcePublish: Boolean = false) {
                     checkCancellation()
                     val bytes = ByteArray(length * 2)
                     for (index in 0 until length) {
@@ -167,22 +239,28 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) {
                     }
                     output.write(bytes)
                     canonicalDigest.update(bytes)
-                    synchronized(fragments) { fragments += TxtFragment(offset, length) }
+                    val fragCount = synchronized(fragments) {
+                        fragments += TxtFragment(offset, length)
+                        fragments.size
+                    }
                     offset += length
                     pending.delete(0, length)
-                    val next = TxtCacheSnapshot(fragmentView(fragments), offset)
+                    val next = TxtCacheSnapshot(fragmentView(fragments), offset, complete = false, knownLength = false)
                     synchronized(this) { current = next }
-                    publish(next)
+                    val now = System.nanoTime()
+                    if (forcePublish || fragCount == 1 || now - lastPublishNanos >= PUBLISH_INTERVAL_NANOS) {
+                        lastPublishNanos = now
+                        publish(next)
+                    }
                 }
                 val digest = MessageDigest.getInstance("SHA-256")
                 try {
-                    DigestInputStream(original.inputStream().buffered(64 * 1024), digest).use { input ->
+                    DigestInputStream(original.inputStream().buffered(128 * 1024), digest).use { input ->
                         TxtDecoder.decode(input, requireNotNull(TxtEncoding.fromId(requireNotNull(book.encodingId))),
                             cancellationCheck = checkCancellation) { chunk ->
                             pending.append(chunk)
                             while (pending.length > MAX_FRAGMENT) {
-                                boundaries.setText(pending.toString())
-                                val split = boundaries.preceding(MAX_FRAGMENT + 1)
+                                val split = findSafeSplit()
                                 require(split > 0) { "Text cluster exceeds fragment limit" }
                                 commit(split)
                             }
@@ -200,7 +278,7 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) {
                 }
                 if (digest.digest().joinToString("") { "%02x".format(it) } != book.sourceSha256)
                     throw TxtSourceException(BookAvailability.CORRUPT)
-                if (pending.isNotEmpty()) commit(pending.length)
+                if (pending.isNotEmpty()) commit(pending.length, forcePublish = true)
                 require(fragments.isNotEmpty()) { "EMPTY_TXT" }
                 output.fd.sync()
             }
@@ -214,14 +292,17 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) {
                 fragments.forEach { index.writeLong(it.start); index.writeInt(it.length) }
             }
             synchronized(this) {
+                // Close any early-display handle on temporary before renaming to canonical.
+                closeChannel()
                 // The completion index is published last; partial files never count as READY.
                 check(temporary.renameTo(canonical)) { "Cannot publish canonical cache" }
                 check(indexTemporary.renameTo(marker)) { "Cannot publish canonical index" }
                 readable = canonical
-                current = TxtCacheSnapshot(fragmentView(fragments), offset, true)
+                current = TxtCacheSnapshot(fragmentView(fragments), offset, complete = true, knownLength = true)
             }
             publish(snapshot())
         } finally {
+            if (readable === temporary) closeChannel()
             temporary.delete()
             indexTemporary.delete()
         }
@@ -246,8 +327,9 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) {
                     TxtFragment(start, length)
                 }
                 require(expected == total && input.read() == -1)
+                closeChannel()
                 readable = canonical
-                current = TxtCacheSnapshot(fragments, total, false)
+                current = TxtCacheSnapshot(fragments, total, complete = false, knownLength = true)
                 true
             }
         } catch (_: Exception) { false }
@@ -256,9 +338,9 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) {
     private fun checkDigest(file: File, expected: String, checkCancellation: () -> Unit,
         maxBytes: Long = file.length()) {
         val digest = MessageDigest.getInstance("SHA-256")
-        val bytes = ByteArray(64 * 1024)
+        val bytes = ByteArray(128 * 1024)
         var total = 0L
-        file.inputStream().buffered().use { input ->
+        file.inputStream().use { input ->
             while (true) {
                 checkCancellation()
                 val count = input.read(bytes)
@@ -295,5 +377,6 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) {
     companion object {
         const val MAX_FRAGMENT = 16 * 1024
         const val VERSION = 2
+        private const val PUBLISH_INTERVAL_NANOS = 60_000_000L
     }
 }

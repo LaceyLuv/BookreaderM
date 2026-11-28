@@ -154,6 +154,34 @@ class TxtCanonicalCacheTest {
         }
     }
 
+    @Test fun reopenPublishesKnownLengthBeforeCompletionAndSupportsIndependentReads() {
+        val original = temporary.newFile("reopen-fast.txt")
+        val content = buildString {
+            repeat(500) { append("빠른 열기 테스트 문장 ").append(it).append(" 😀\n") }
+        }
+        original.writeText(content)
+        val metadata = book(original)
+        val folder = temporary.newFolder("reopen-cache")
+
+        TxtCanonicalCache(metadata, folder).use { first ->
+            first.openOrBuild(original, {}) {}
+            assertTrue(first.snapshot().complete)
+            assertTrue(first.snapshot().knownLength)
+        }
+
+        val observed = mutableListOf<TxtCacheSnapshot>()
+        TxtCanonicalCache(metadata, folder).use { reopened ->
+            reopened.openOrBuild(original, {}) { snap -> observed += snap }
+            assertTrue("Expected early knownLength snapshot before integrity finishes",
+                observed.any { !it.complete && it.knownLength && it.committedLength == content.length.toLong() })
+            assertTrue(observed.last().complete)
+            assertEquals(content.substring(0, 128), reopened.readRange(0, 128))
+            assertEquals(content.substring(0, 128), reopened.readRangeIndependent(0, 128))
+            val tailStart = (content.length - 64).toLong()
+            assertEquals(content.substring(tailStart.toInt()), reopened.readRangeIndependent(tailStart, 64))
+        }
+    }
+
     private fun book(file: File) = Book(
         "cache-fixture", BookFormat.TXT, "Fixture", "fixture.txt", "books/fixture/original",
         digest(file), file.length(), 1, 1, 1, currentRevision = "fixture-${digest(file)}",

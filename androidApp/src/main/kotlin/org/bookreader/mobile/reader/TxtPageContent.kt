@@ -115,10 +115,15 @@ fun TxtPageContent(
         locale = configuration.locales.toLanguageTags(),
         direction = direction,
     )
-    val engine = remember(key, state.cache.complete) {
-        if (size.width > 0 && size.height > 0 && state.cache.complete) {
+    val engineLength = if (state.cache.knownLength && state.cache.committedLength > 0L) {
+        state.cache.committedLength
+    } else {
+        0L
+    }
+    val engine = remember(key, engineLength) {
+        if (size.width > 0 && size.height > 0 && engineLength > 0L) {
             val engineMeasurer = TextMeasurer(fontResolver, density, direction, cacheSize = 8)
-            TxtPageEngine(state.cache.committedLength, size.height, controller::range) { text ->
+            TxtPageEngine(engineLength, size.height, controller::range) { text ->
                 engineMeasurer.measure(AnnotatedString(text), style, constraints = Constraints(maxWidth = size.width))
             }
         } else {
