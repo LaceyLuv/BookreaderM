@@ -1,3 +1,18 @@
+## 2026-11-28 `0.8.3` 열기·페이지 넘김 속도 4단계 최적화 및 R8/ART Baseline Profile 감사
+
+신규 필수 테스트 7건을 `scripts/required-tests.json`에 등록했고(`android-unit` 87 → 90, `epub-unit` 17 → 19, `android-device` 85 → 87), `scripts/ci-check.sh`에 Release R8·`baseline.prof`·핵심 DEX 심볼 자동 감사를 추가했다.
+
+- **`TxtReaderControllerTest.advancePageKeepsReadyCoalescesRapidTurnsAndPersistsFinalOffset` (`android-unit`):** 고속 페이지 넘김(`advancePage`)이 `READY` 상태를 유지한 채 `restoreGeneration`을 증가시키고, 연속 넘김을 병합(coalesce)해 최종 오프셋만 안전하게 영구 저장함을 검증한다.
+- **`TxtPageEngineTest.singlePassMeasurementAndLayoutCacheKeepExactBoundaries` (`android-device`):** 단일 패스 측정과 `peekLayout` 8쪽 `TextLayoutResult` 캐시가 기존 UTF-16 경계와 정확히 일치하고 EOF 빈 줄이 남지 않음을 검증한다.
+- **`TxtPageIndexTest.diskCacheRoundTripsRejectsCorruptionAndEvictsOldestEntries` (`android-unit`):** 디스크 페이지 인덱스 캐시의 저장·복원, 변조 파일 거부(SHA-256 검증), 최대 24파일 LRU 축출을 검증한다.
+- **`TxtCanonicalCacheTest.reopenPublishesKnownLengthBeforeCompletionAndSupportsIndependentReads` (`android-unit`):** 재열기 시 백그라운드 SHA-256 완료 전 `knownLength` 발행과 락-프리 독립 읽기(`readRangeIndependent`) 및 `close()` 핸들 정리를 검증한다.
+- **`BoundedZipTest.withCancellationSharesValidatedDirectoryAndFingerprintDetectsMutations` (`epub-unit`):** 검증된 `BoundedZip` 디렉터리의 O(1) 소유권 공유(`withCancellation`)와 내용 변조 시 `fingerprint()` 변경을 검증한다.
+- **`EpubProtectedCacheTest.protectedCacheRoundTripsVerifiesIntegrityAndInvalidatesOnTamper` (`epub-unit`):** 보호된 EPUB XHTML 디스크 캐시의 저장·재열기·변조 시 fail-closed 거부 및 아카이브 지문 불일치 무효화를 검증한다.
+- **`ComicImageDecoderTest.reusedArchiveAndInMemoryDecodePreserveBudgetAndBrokenEntryRecovery` (`android-device`):** `ComicManifest.inspectWithArchive`로 공유한 `BoundedZip`과 8 MiB 이하 인메모리 디코드가 임시 파일 0건·메모리 예산 준수·애니메이션/손상 엔트리 복구를 유지함을 API 26·34·36에서 검증한다.
+- **Release R8 & ART Baseline Profile 자동 감사 (`scripts/ci-check.sh` · `.github/workflows/build-signed-apk.yml`):** `:androidApp:assembleRelease` 후 `mapping.txt`, `assets/dexopt/baseline.prof`(비어있지 않음), `audit-apk.py`, 그리고 핵심 7개 런타임 심볼(`R2BasicWebView`, `onDragStart`, `getViewportWidth`, `EpubHostFragment`, `BookReaderDatabase_Impl`, `BoundedEpubSearchService`, `ProfileInstallerInitializer`)이 R8 DEX에 유지됨을 자동 검증한다.
+
+실행별 아티팩트 SHA-256·XML·PID 근거는 [작업 기록](WORKLOG.md)과 [인수인계](SESSION_HANDOFF.md)에 있다.
+
 ## 2026-11-28 `0.8.2` 글자 굵기 세분화 조절(100~900 · 50 단위) 및 가변 글꼴
 
 신규 필수 테스트 4건을 `scripts/required-tests.json`에 등록했다(`shared-jvm` 121 → 122, `android-unit` 86 → 87, `android-device` 83 → 85).

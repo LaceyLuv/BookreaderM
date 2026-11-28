@@ -1,6 +1,14 @@
 # 출시 후보 감사 — 진행 중, 2026-10-17
 
-## 2026-11-28 최신 — `0.8.2` (code 14, Room 9) 글자 굵기 세분화 조절 서명 Release APK 감사 완료 (공개 출시 판정: BLOCKED 유지)
+## 2026-11-28 최신 — `0.8.3` (code 15, Room 9) 4단계 열기·넘김 속도 최적화·R8·ART Baseline Profile 서명 Release APK 감사 완료 (공개 출시 판정: BLOCKED 유지)
+
+- `main` 통합 소스 `fc4a72f06562601d77562fdfca2a49c446fbc917`([PR #17](https://github.com/LaceyLuv/BookreaderM/pull/17)·[PR #18](https://github.com/LaceyLuv/BookreaderM/pull/18)·[PR #19](https://github.com/LaceyLuv/BookreaderM/pull/19)·[PR #20](https://github.com/LaceyLuv/BookreaderM/pull/20), `0.8.3`/versionCode 15/Room 9 14개 테이블 유지)에서
+  원격 빌드·실제 ENOSPC·R8/Baseline Profile 감사 **236/236 PASS**(`46159914914`·`46161430869`), API 26·34·36 기기 테스트 **connected 87/87 + host 8/8 PASS**(`46159914886`, 1차 시도 3/3 PASS),
+  그리고 수동 서명 워크플로우 `46161754690`(아티팩트 `15269532979`, `BookreaderM-0.8.3-code15-signed.apk`, `11,084,630` bytes, `sha256:a6398fa0e35293e0bbe2561d9af4ae121e3f69287c00ab9f0c7a4ae09120b36c`)의 `scripts/audit-apk.py` 서명 필수 정적 감사·v2/v3 서명·인증서(`c86301d1...`) 일치·16KB ELF/ZIP 정렬·`r8_minified = true`·`dex_count = 1`·`assets/dexopt/baseline.prof`(`8,154` bytes)·핵심 7개 DEX 심볼·재다운로드 해시 대조까지 모두 **PASS**했다([설치 안내](INSTALLABLE_APK.md)).
+- 공개 GitHub Release는 게시하지 않았으며, **공개 출시 판정은 `BLOCKED`를 유지한다.** 실제 스마트폰 업데이트 설치·실기기 체감 열기/넘김 프레임·TalkBack·16KB 실제 OS·OEM 백업·전체 corpus·공개 배포 승인은 `NOT_RUN`이다.
+- 상세 근거와 보존된 중간 실패는 [작업 기록](WORKLOG.md), [QA 매트릭스](QA_MATRIX.md), [보안 검토](SECURITY.md)를 따른다. 아래 절은 이전 시점 이력이다.
+
+## 2026-11-28 이전 — `0.8.2` (code 14, Room 9) 글자 굵기 세분화 조절 서명 Release APK 감사 완료 (공개 출시 판정: BLOCKED 유지)
 
 - `main` 통합 소스 `3cf5558ff3914833c7e23cd14624b6b7a81a2195`([PR #15](https://github.com/LaceyLuv/BookreaderM/pull/15), `0.8.2`/versionCode 14/Room 9 14개 테이블 유지)에서
   원격 빌드·실제 ENOSPC **231/231 PASS**(`46139684473`·`46139680555`), API 26·34·36 기기 테스트 **connected 85/85 + host 8/8 PASS**(`46139684489`·`46139680540`),

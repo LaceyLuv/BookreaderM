@@ -1,3 +1,19 @@
+## 2026-11-28 서명된 설치용 APK — 0.8.3 (versionCode 15, Room 9)
+
+`main` 검증 소스 `fc4a72f06562601d77562fdfca2a49c446fbc917`(4단계 열기·페이지 넘김 속도 전면 최적화: [PR #17](https://github.com/LaceyLuv/BookreaderM/pull/17) TXT 제로-리플로우 페이지 엔진/1:1 GPU 스와이프 · [PR #18](https://github.com/LaceyLuv/BookreaderM/pull/18) TXT 즉시 열기/디스크 페이지 인덱스 캐시 · [PR #19](https://github.com/LaceyLuv/BookreaderM/pull/19) EPUB `KnownLengthResource`/보호 XHTML 디스크 캐시/만화 ZIP 세션 재사용·인접 페이지 프리페치 · [PR #20](https://github.com/LaceyLuv/BookreaderM/pull/20) R8 전체 최적화·리소스 축소·ART Baseline Profile, Room 9 14개 테이블·`ReaderSettingsCodec` v1 유지)에서
+GitHub Actions 수동 워크플로우(`.github/workflows/build-signed-apk.yml`)로 빌드·서명·감사한 설치용 Release APK다.
+
+- **바로 내려받기(로그인된 Chrome 등 브라우저에서 클릭):** [BookreaderM-0.8.3-code15-signed.apk ZIP](https://github.com/LaceyLuv/BookreaderM/actions/runs/46161754690/artifacts/15269532979)
+- **Actions 실행:** [BookReader Mobile Signed Release APK #46161754690](https://github.com/LaceyLuv/BookreaderM/actions/runs/46161754690) (job `141030400080`)
+- **아티팩트:** `BookreaderM-signed-release-apk` (ID `15269532979`, ZIP `8,082,626` bytes, `sha256:6f41945ad99bf64c779de08dbdc735abc853703f592e1409d57e7a77f84ef7d5`, 공개 GitHub Release 미게시)
+- **APK 파일:** `BookreaderM-0.8.3-code15-signed.apk` (**`11,084,630` bytes** — `0.8.2` `22,402,393` bytes 대비 R8·리소스 축소로 **50.5% 경량화**)
+- **APK SHA-256:** `a6398fa0e35293e0bbe2561d9af4ae121e3f69287c00ab9f0c7a4ae09120b36c` (업로드 후 재다운로드 바이트·SHA-256 대조 PASS)
+- **앱 정보:** `applicationId = org.bookreader.mobile`, `versionCode = 15`, `versionName = 0.8.3`, Android 8.0(API 26) 이상
+- **R8 & ART Baseline Profile:** `r8_minified = true`, 단일 `classes.dex` (`dex_count = 1`), `assets/dexopt/baseline.prof` (`8,154` bytes) + `androidx.profileinstaller:1.4.1`, 핵심 Readium JS 브리지·`EpubHostFragment`·Room `BookReaderDatabase_Impl`·`BoundedEpubSearchService` 심볼 유지 검증 PASS.
+- **영구 정식 서명 인증서 SHA-256:** `c86301d1b3556040d5d1edda2e5755514387ff7fea4a1954785fa1c178d62537` (`0.8.0`·`0.8.1`·`0.8.2`와 동일 키 — **기존 `0.8.0`/`0.8.1`/`0.8.2` 앱을 삭제하지 않고 그대로 덮어쓰기 업데이트 가능, 책·독서 기록·설정 유지**)
+- **정적 감사(`scripts/audit-apk.py`, 서명 필수 모드):** `PASS` — v2/v3 서명 PASS, 인증서 SHA-256 일치, `android:debuggable` 부재, 디버그 fixture 미포함, 권한 `ACCESS_NETWORK_STATE` 단독, `allowBackup=false`, `usesCleartextTraffic=false`, 4 ABI(`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`) / 8 ELF 및 ZIP 16KB 정렬(`zipalign -c -P 16 4`) PASS.
+- **미실행 범위(`NOT_RUN`):** 실제 스마트폰 설치·실기기 체감 열기/넘김 프레임·TalkBack·16KB 실제 OS 실행·공개 스토어 출시는 미실행(`BLOCKED` 유지).
+
 ## 2026-11-28 서명된 설치용 APK — 0.8.2 (versionCode 14, Room 9)
 
 `main` 검증 소스 `3cf5558ff3914833c7e23cd14624b6b7a81a2195`([PR #15](https://github.com/LaceyLuv/BookreaderM/pull/15) 병합: 글자 굵기 100~900 · 50 단위 17단계 세밀 조절 슬라이더/미세 버튼/5종 프리셋, 실시간 미리보기, TXT/EPUB 적용 및 OpenType `fvar` `wght` 가변 글꼴 지원, Room 9 14개 테이블·`ReaderSettingsCodec` v1 유지)에서
