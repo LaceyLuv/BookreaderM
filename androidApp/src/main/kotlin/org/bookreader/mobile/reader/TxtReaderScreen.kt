@@ -87,7 +87,7 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
     var showSettings by remember(controller) { mutableStateOf(false) }
     var showMenu by remember(controller) { mutableStateOf(false) }
     var requestedScroll by remember(controller, state.restoreGeneration) { mutableStateOf(false) }
-    var pageStep by remember(controller) { mutableStateOf(PageStepRequest()) }
+    val pageTurnBridge = remember(controller) { TxtPageTurnBridge() }
     val dragOffsetPx = remember(controller) { androidx.compose.runtime.mutableFloatStateOf(0f) }
     var pageAvailability by remember(controller) { mutableStateOf(false to false) }
     val seek = remember(controller) { ReaderSeekPreview(controller::seekToFraction) }
@@ -124,7 +124,7 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
             }
         } else {
             if (phase != TxtReaderPhase.READY && !(phase == TxtReaderPhase.REFLOWING && hasDisplayed)) return
-            pageStep = PageStepRequest(pageStep.id + 1, direction)
+            pageTurnBridge.turn(direction)
         }
     }
     BackHandler {
@@ -232,8 +232,9 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
                     controller,
                     state,
                     typography,
+                    background,
                     Modifier.fillMaxSize().background(background).padding(horizontal = settings.marginDp.dp, vertical = 12.dp),
-                    step = pageStep,
+                    turnBridge = pageTurnBridge,
                     highlights = highlights,
                     dragOffsetPx = { dragOffsetPx.floatValue },
                     onAvailability = { previous, next -> pageAvailability = previous to next },

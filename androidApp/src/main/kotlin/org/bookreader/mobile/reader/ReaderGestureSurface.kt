@@ -76,49 +76,51 @@ fun Modifier.readerGestures(
                                 pendingTap?.cancel()
                             }
                             if (draggingHorizontal) {
-                                val maxDrag = size.width * 0.35f
+                                val maxDrag = size.width.toFloat().coerceAtLeast(1f)
                                 dragOffset(delta.x.coerceIn(-maxDrag, maxDrag))
                             }
                         }
                         if (!change.pressed) break
                     }
+                    val delta = last.position - down.position
+                    val elapsed = last.uptimeMillis - down.uptimeMillis
+                    val swipeThreshold = maxOf(viewConfiguration.touchSlop * 2f, size.width * .08f)
+                    if (last.pressed || blocked || !enabledState) {
+                        lastReaderGestureTrace = "ignored(pressed=${last.pressed},blocked=$blocked,enabled=$enabledState," +
+                            "pageMode=$pageModeState,atEdge=$atEdge,dx=${delta.x.toInt()},dy=${delta.y.toInt()},w=${size.width})"
+                        return@awaitEachGesture
+                    }
+                    if (pageModeState && !atEdge && abs(delta.x) > swipeThreshold &&
+                        abs(delta.x) > abs(delta.y) * 1.2f
+                    ) {
+                        val direction = if (delta.x < 0) 1 else -1
+                        lastReaderGestureTrace = "swipe(dir=$direction,dx=${delta.x.toInt()},dy=${delta.y.toInt()},w=${size.width})"
+                        pendingTap?.cancel()
+                        // Invoke onPage while dragOffset still reflects the finger release pixel so
+                        // the pager can continue sliding seamlessly without a 1-frame snap-back.
+                        page(direction)
+                    } else if (!moved && elapsed < viewConfiguration.longPressTimeoutMillis) {
+                        if (second) {
+                            lastReaderGestureTrace = "doubleTap"
+                            doubleTap()
+                        } else {
+                            previousUp = last.uptimeMillis
+                            previousPosition = last.position
+                            pendingTap?.cancel()
+                            val fraction = last.position.x / size.width.coerceAtLeast(1)
+                            lastReaderGestureTrace = "tap(frac=$fraction)"
+                            val tapDelayMs = minOf(185L, viewConfiguration.doubleTapTimeoutMillis)
+                            pendingTap = launch {
+                                delay(tapDelayMs)
+                                if (enabledState) tap(fraction)
+                            }
+                        }
+                    } else {
+                        lastReaderGestureTrace = "noMatch(pageMode=$pageModeState,atEdge=$atEdge,moved=$moved," +
+                            "dx=${delta.x.toInt()},dy=${delta.y.toInt()},thr=${swipeThreshold.toInt()},w=${size.width})"
+                    }
                 } finally {
                     if (draggingHorizontal) dragOffset(0f)
-                }
-                val delta = last.position - down.position
-                val elapsed = last.uptimeMillis - down.uptimeMillis
-                val swipeThreshold = maxOf(viewConfiguration.touchSlop * 2f, size.width * .08f)
-                if (last.pressed || blocked || !enabledState) {
-                    lastReaderGestureTrace = "ignored(pressed=${last.pressed},blocked=$blocked,enabled=$enabledState," +
-                        "pageMode=$pageModeState,atEdge=$atEdge,dx=${delta.x.toInt()},dy=${delta.y.toInt()},w=${size.width})"
-                    return@awaitEachGesture
-                }
-                if (pageModeState && !atEdge && abs(delta.x) > swipeThreshold &&
-                    abs(delta.x) > abs(delta.y) * 1.2f
-                ) {
-                    val direction = if (delta.x < 0) 1 else -1
-                    lastReaderGestureTrace = "swipe(dir=$direction,dx=${delta.x.toInt()},dy=${delta.y.toInt()},w=${size.width})"
-                    pendingTap?.cancel()
-                    page(direction)
-                } else if (!moved && elapsed < viewConfiguration.longPressTimeoutMillis) {
-                    if (second) {
-                        lastReaderGestureTrace = "doubleTap"
-                        doubleTap()
-                    } else {
-                        previousUp = last.uptimeMillis
-                        previousPosition = last.position
-                        pendingTap?.cancel()
-                        val fraction = last.position.x / size.width.coerceAtLeast(1)
-                        lastReaderGestureTrace = "tap(frac=$fraction)"
-                        val tapDelayMs = minOf(210L, viewConfiguration.doubleTapTimeoutMillis)
-                        pendingTap = launch {
-                            delay(tapDelayMs)
-                            if (enabledState) tap(fraction)
-                        }
-                    }
-                } else {
-                    lastReaderGestureTrace = "noMatch(pageMode=$pageModeState,atEdge=$atEdge,moved=$moved," +
-                        "dx=${delta.x.toInt()},dy=${delta.y.toInt()},thr=${swipeThreshold.toInt()},w=${size.width})"
                 }
             }
         }

@@ -507,6 +507,44 @@ class TxtReaderControllerTest {
         } finally { malformedController.close() }
     }
 
+    @Test fun advancePageKeepsReadyCoalescesRapidTurnsAndPersistsFinalOffset() = runBlocking {
+        val fixture = fixture()
+        val access = MemoryProgress()
+        val reader = controller(fixture, access)
+        try {
+            val restoring = await(reader, TxtReaderPhase.RESTORING)
+            // Must reject advancePage before READY activation completes.
+            assertNull(reader.advancePage(10))
+            reader.restored(restoring.restoreGeneration)
+            val ready = await(reader, TxtReaderPhase.READY)
+            val baseGen = ready.restoreGeneration
+            assertEquals(1, access.started)
+            assertTrue(access.events.isEmpty())
+
+            // Rapid consecutive page turns stay READY, increment generation, and coalesce DB writes.
+            val g1 = requireNotNull(reader.advancePage(40))
+            assertEquals(baseGen + 1, g1)
+            assertEquals(TxtReaderPhase.READY, reader.state.value.phase)
+            assertEquals(40L, reader.state.value.targetOffset)
+            assertEquals(40L, reader.state.value.stableOffset)
+
+            val g2 = requireNotNull(reader.advancePage(80))
+            val g3 = requireNotNull(reader.advancePage(120))
+            assertEquals(baseGen + 2, g2)
+            assertEquals(baseGen + 3, g3)
+            assertEquals(TxtReaderPhase.READY, reader.state.value.phase)
+            assertEquals(120L, reader.state.value.stableOffset)
+            assertTrue("Rapid turns must coalesce rather than blocking on immediate DB writes", access.events.isEmpty())
+
+            // After settle window (250ms), the final offset commits once under the same session epoch.
+            withTimeout(5_000) { while (access.events.isEmpty()) delay(20) }
+            assertEquals(1, access.started)
+            assertEquals(1, access.events.size)
+            assertEquals(120L, offset(access.events.single()))
+            assertEquals(1L, access.events.single().session.sessionEpoch)
+        } finally { reader.close() }
+    }
+
     private suspend fun await(controller: TxtReaderController, phase: TxtReaderPhase): TxtReaderState =
         withTimeout(10_000) { controller.state.first { it.phase == phase &&
             (phase != TxtReaderPhase.RESTORING || it.cache.complete) } }
