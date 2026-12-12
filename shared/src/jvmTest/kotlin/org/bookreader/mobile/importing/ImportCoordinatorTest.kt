@@ -47,17 +47,18 @@ class ImportCoordinatorTest {
             f.archiveSource()
             assertFailsWith<ProcessDeath> { f.coordinator(checkpoint).importBook(f.request("archive.zip").copy(format = format)) }
             Files.delete(f.source)
-            f.coordinator().recover()
-            val jobs = f.db.importDao().listJobs().filter { it.format == format.name }
-            assertEquals(1, jobs.size)
-            val recovered = f.db.bookDao().findBook(jobs.single().proposedBookId)
+            val job = f.db.importDao().listJobs().single { it.format == format.name }
+            val results = f.coordinator().recover()
+            assertTrue(f.db.importDao().listJobs().isEmpty())
+            val recovered = f.db.bookDao().findBook(job.proposedBookId)
             if (checkpoint in listOf(ImportCheckpoint.JOURNALED, ImportCheckpoint.COPYING)) assertNull(recovered)
             else {
                 assertEquals(format.name, recovered!!.format)
                 assertEquals(archiveContentRevision(format, recovered.sourceSha256), recovered.currentRevision)
                 assertNull(recovered.encodingId); assertNull(recovered.normalizationVersion)
                 assertTrue(Files.exists(f.files.resolve(recovered.managedRelativePath)))
-                assertEquals("COMMITTED", jobs.single().state)
+                if (checkpoint == ImportCheckpoint.COMMITTED) assertEquals("COMMITTED", job.state)
+                else assertEquals(recovered.id, assertIs<ImportResult.Success>(results.single()).book.id)
             }
             f.coordinator().recover()
             assertEquals(oldBook, f.db.bookDao().findBook(existing.id))
@@ -86,7 +87,7 @@ class ImportCoordinatorTest {
         f.files.validationCheckpoint = {}
         f.coordinator().recover()
         assertEquals(original, f.db.bookDao().findBook(existing.id))
-        assertTrue(f.db.importDao().listJobs().filter { it.format == "EPUB" }.all { it.state in setOf("FAILED", "CANCELLED") })
+        assertTrue(f.db.importDao().listJobs().isEmpty())
         assertTrue(Files.exists(f.source))
     }
 
@@ -226,8 +227,8 @@ class ImportCoordinatorTest {
         for (code in listOf(ImportErrorCode.DISK_FULL, ImportErrorCode.PERMISSION_DENIED)) {
             f.files.copyAfterBytesFailure = code
             assertEquals(ImportResult.Failure(code), f.coordinator().importTxt(f.request()))
-            val failed = f.db.importDao().listJobs().last { it.failureCode == code.name }
-            assertTrue(!Files.exists(f.files.resolve(failed.stagingPath)))
+            assertTrue(f.db.importDao().listJobs().isEmpty())
+            assertTrue(!Files.exists(f.files.resolve(f.files.lastStage)))
             assertEquals(progress, f.db.progressDao().findProgress(existing.id, existing.currentRevision!!))
             assertTrue(Files.exists(f.files.resolve(existing.managedRelativePath)))
         }
@@ -242,7 +243,7 @@ class ImportCoordinatorTest {
         assertEquals(pending.jobId, restored.jobId)
         val imported = assertIs<ImportResult.Success>(f.coordinator().resumeValidation(pending.jobId, "cp949"))
         assertEquals("cp949", imported.book.encodingId)
-        assertEquals("COMMITTED", f.db.importDao().findJob(pending.jobId)!!.state)
+        assertNull(f.db.importDao().findJob(pending.jobId))
         assertTrue(Files.exists(f.files.resolve(imported.book.managedRelativePath)))
     }
 
@@ -272,7 +273,7 @@ class ImportCoordinatorTest {
         assertTrue(cancelled)
         f.files.validationCheckpoint = {}
         f.coordinator().recover()
-        assertEquals("CANCELLED", f.db.importDao().findJob(pending.jobId)!!.state)
+        assertNull(f.db.importDao().findJob(pending.jobId))
         assertTrue(f.db.bookDao().listBooks().isEmpty())
         assertTrue(!Files.exists(f.files.resolve(pending.stagingPath)))
     }
@@ -285,8 +286,8 @@ class ImportCoordinatorTest {
         f.coordinator().recover()
         assertEquals(listOf(original.id), f.db.bookDao().listBooks().map { it.id })
         assertTrue(Files.exists(f.files.resolve(original.managedRelativePath)))
-        val cancelled = f.db.importDao().listJobs().single { it.state == "CANCELLED" }
-        assertTrue(!Files.exists(f.files.resolve(cancelled.stagingPath)))
+        assertTrue(f.db.importDao().listJobs().isEmpty())
+        assertTrue(!Files.exists(f.files.resolve(f.files.lastStage)))
     }
 
     @Test fun failedPostCommitCleanupStillReportsSuccessAndRecoveryRetries() = fixture { f ->
@@ -294,8 +295,13 @@ class ImportCoordinatorTest {
         val success = assertIs<ImportResult.Success>(f.coordinator().importTxt(f.request()))
         assertEquals("COMMITTED", f.db.importDao().listJobs().single().state)
         assertEquals(ImportErrorCode.FILE_IO.name, f.db.importDao().listJobs().single().failureCode)
+        val pending = f.db.importDao().listJobs().single()
+        assertNull(pending.sourceUri)
+        assertNull(pending.sourceSha256)
+        assertEquals("", pending.displayName)
         f.files.removeFailure = false
         f.coordinator().recover()
+        assertTrue(f.db.importDao().listJobs().isEmpty())
         assertTrue(Files.exists(f.files.resolve(success.book.managedRelativePath)))
         assertEquals(success.book, f.db.bookDao().findBook(success.book.id)!!.toBook())
     }
@@ -325,9 +331,8 @@ class ImportCoordinatorTest {
         java.io.RandomAccessFile(f.source.toFile(), "rw").use { it.setLength(MAX_TXT_BYTES + 1) }
         assertEquals(ImportResult.Failure(ImportErrorCode.TOO_LARGE), f.coordinator().importTxt(f.request().copy(expectedBytes = null)))
         assertTrue(f.db.bookDao().listBooks().isEmpty())
-        val job = f.db.importDao().listJobs().single()
-        assertEquals("FAILED", job.state)
-        assertTrue(!Files.exists(f.files.resolve(job.stagingPath)))
+        assertTrue(f.db.importDao().listJobs().isEmpty())
+        assertTrue(!Files.exists(f.files.resolve(f.files.lastStage)))
     }
 
     @Test fun missingIdenticalCopyRelinksWithoutChangingInterpretationOrProgress() = fixture { f ->
@@ -376,6 +381,36 @@ class ImportCoordinatorTest {
         assertEquals("A different damaged managed file", Files.readString(f.files.resolve(original.managedRelativePath)))
         assertEquals(original, f.db.bookDao().findBook(original.id)!!.toBook())
         assertEquals(progress, f.db.progressDao().findProgress(original.id, original.currentRevision!!))
+    }
+
+    @Test fun deletedBookLeavesNoSourceMetadata() = fixture { f ->
+        val book = assertIs<ImportResult.Success>(f.coordinator().importTxt(f.request())).book
+        assertIs<ImportResult.Success>(f.coordinator().importTxt(f.request("duplicate.txt")))
+        assertTrue(f.db.importDao().listJobs().isEmpty())
+        assertEquals(DeleteResult.Deleted, f.coordinator().deleteBook(book.id))
+        f.coordinator().recover()
+        assertNull(f.db.bookDao().findBook(book.id))
+        assertTrue(f.db.importDao().listJobs().isEmpty())
+    }
+
+    @Test fun legacyTerminalJobsAreRedactedEvenWhenCleanupFailsThenRetired() = fixture { f ->
+        val dao = f.db.importDao()
+        for (state in listOf("COMMITTED", "FAILED", "CANCELLED")) {
+            val id = UUID.randomUUID().toString()
+            val book = UUID.randomUUID().toString()
+            dao.insertJob(ImportJobEntity(id, book, "imports/$id.part", "books/$book/original",
+                state, "fixture.txt", 1, 1, sourceUri = f.request().sourceUri, sourceSha256 = "a".repeat(64)))
+        }
+        f.files.removeFailure = true
+        f.coordinator().recover()
+        val jobs = dao.listJobs()
+        assertEquals(3, jobs.size)
+        assertEquals(setOf("COMMITTED", "FAILED", "CANCELLED"), jobs.map { it.state }.toSet())
+        assertTrue(jobs.all { it.sourceUri == null && it.sourceSha256 == null && it.displayName.isEmpty() })
+        f.files.removeFailure = false
+        f.coordinator().recover()
+        assertTrue(dao.listJobs().isEmpty())
+        assertTrue(f.coordinator().recover().isEmpty())
     }
 
     @Test fun deletingInvalidatesWriterBeforeFileRemovalAndRecoveryNeverResurrects() = fixture { f ->
@@ -433,11 +468,13 @@ class ImportCoordinatorTest {
         var requireChoice = false
         var archiveFailure: ImportErrorCode? = null
         var mutateArchive = false
+        lateinit var lastStage: String
         var copyCalls = 0
         var removeFailure = false
         var validationCheckpoint: suspend () -> Unit = {}
         fun resolve(path: String): Path = root.resolve(path).normalize().also { require(it.startsWith(root) && !path.startsWith('/')) }
         override suspend fun copySource(request: ImportRequest, stagingPath: String, maxBytes: Long, onBytes: suspend (Long) -> Unit): FileFingerprint {
+            lastStage = stagingPath
             copyCalls++
             copyFailure?.let { throw ImportFailure(it) }
             val destination = resolve(stagingPath)

@@ -1,6 +1,26 @@
 {
   "android-unit": [
     [
+      "org.bookreader.mobile.reader.ArchiveProgressControllerTest",
+      "errorRemainsAfterDelayedActivation"
+    ],
+    [
+      "org.bookreader.mobile.reader.ArchiveProgressControllerTest",
+      "returningToSavedPositionClearsFailure"
+    ],
+    [
+      "org.bookreader.mobile.reader.ArchiveProgressControllerTest",
+      "unchangedAnchorCannotHideFlushFailure"
+    ],
+    [
+      "org.bookreader.mobile.reader.TxtReaderControllerTest",
+      "returningToCommittedOffsetClearsSaveFailureWithoutAnotherWrite"
+    ],
+    [
+      "org.bookreader.mobile.ui.AppViewModelTest",
+      "recoveredChoicesAdvanceOnceOnSuccessAndCancelAndKeepFailedChoice"
+    ],
+    [
       "org.bookreader.mobile.encoding.TxtDecoderTest",
       "binaryMaskedAsTxtIsRejectedButCommonTextControlsArePreserved"
     ],
@@ -362,6 +382,14 @@
     ]
   ],
   "shared-jvm": [
+    [
+      "org.bookreader.mobile.importing.ImportCoordinatorTest",
+      "deletedBookLeavesNoSourceMetadata"
+    ],
+    [
+      "org.bookreader.mobile.importing.ImportCoordinatorTest",
+      "legacyTerminalJobsAreRedactedEvenWhenCleanupFailsThenRetired"
+    ],
     [
       "org.bookreader.mobile.database.MigrationTest",
       "catalogMigrationStatementFailurePreservesVersionFiveDatabase"

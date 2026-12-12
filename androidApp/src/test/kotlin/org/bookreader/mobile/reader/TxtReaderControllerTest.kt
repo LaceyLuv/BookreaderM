@@ -315,6 +315,26 @@ class TxtReaderControllerTest {
         } finally { controller.close() }
     }
 
+    @Test fun returningToCommittedOffsetClearsSaveFailureWithoutAnotherWrite() = runBlocking {
+        val access = MemoryProgress()
+        val controller = controller(fixture(), access, this)
+        try {
+            controller.restored(await(controller, TxtReaderPhase.RESTORING).restoreGeneration)
+            await(controller, TxtReaderPhase.READY)
+            controller.visibleAnchor(40, true)
+            controller.flush()
+            access.saveResult = ProgressWriteResult.Error(ProgressErrorCode.DATABASE_UNAVAILABLE)
+            controller.visibleAnchor(20, true)
+            controller.flush()
+            assertTrue(controller.state.value.saveError)
+            controller.visibleAnchor(40, true)
+            controller.flush()
+            assertFalse(controller.state.value.saveError)
+            assertNull(controller.state.value.failureDiagnostic)
+            assertEquals(listOf(40L, 20L), access.events.map(::offset))
+        } finally { controller.close() }
+    }
+
     @Test fun failedReflowSaveRetainsPendingAnchorForRetry() = runBlocking {
         val access = MemoryProgress(saveResult = ProgressWriteResult.Error(ProgressErrorCode.DATABASE_UNAVAILABLE))
         val controller = controller(fixture(), access, this)

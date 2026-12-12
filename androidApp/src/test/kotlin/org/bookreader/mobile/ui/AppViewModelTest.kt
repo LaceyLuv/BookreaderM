@@ -274,6 +274,37 @@ class AppViewModelTest {
         assertEquals(2, loaded)
     }
 
+    @Test fun recoveredChoicesAdvanceOnceOnSuccessAndCancelAndKeepFailedChoice() = runTest(dispatcher) {
+        val choices = (1..3).map { ImportResult.EncodingRequired("job-$it", "imports/$it.part", "$it.txt") }
+        val service = MemoryManagement().apply { recovered = choices }
+        val model = AppViewModel(LibrarySessionFactory { LibrarySession(repository { LibraryState.Empty }) {} },
+            MemoryThemes(), dispatcher, service).also(::own)
+        fun current() = model.state.value.importing as ImportUiState.SelectEncoding
+        advanceUntilIdle()
+        assertEquals("1.txt", current().displayName)
+        service.selectedResult = choices.first()
+        model.selectImportEncoding("utf-8")
+        advanceUntilIdle()
+        assertEquals("job-1", current().jobId)
+        service.selectedResult = ImportResult.Success(importBook(), duplicate = false)
+        model.selectImportEncoding("cp949")
+        advanceUntilIdle()
+        assertEquals("job-2", current().jobId)
+        service.cancelFails = true
+        model.cancelImport()
+        advanceUntilIdle()
+        assertEquals("job-2", current().jobId)
+        service.cancelFails = false
+        model.cancelImport()
+        model.cancelImport()
+        advanceUntilIdle()
+        assertEquals("job-3", current().jobId)
+        model.cancelImport()
+        advanceUntilIdle()
+        assertEquals(ImportUiState.Idle, model.state.value.importing)
+        assertEquals(0, service.sourceImports)
+    }
+
     @Test fun cancelEncodingDatabaseFailureKeepsPendingJobAndShowsErrorWithoutCrashing() = runTest(dispatcher) {
         val management = MemoryManagement().apply {
             recovered = listOf(ImportResult.EncodingRequired("job-1", "imports/job-1.part", "legacy.txt"))

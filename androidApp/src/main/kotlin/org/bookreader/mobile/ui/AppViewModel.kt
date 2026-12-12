@@ -89,6 +89,8 @@ class AppViewModel(
     private var libraryJob: Job? = null
     private val themeMutex = Mutex()
     private var importJob: Job? = null
+    private var previewJob: Job? = null
+    private val recoveredChoices = ArrayDeque<ImportResult.EncodingRequired>()
     private var encodingJob: Job? = null
     private val pendingInterpretations = mutableSetOf<String>()
     private val recoveryDone = kotlinx.coroutines.CompletableDeferred<Unit>()
@@ -111,11 +113,8 @@ class AppViewModel(
                 if (withContext(ioDispatcher) { management?.consumeInterruptedBatch() == true }) {
                     mutableState.update { it.copy(notice = "일괄 가져오기가 중단되었습니다. 완료된 책은 서재에 남아 있습니다. 나머지 파일은 다시 선택해 주세요.") }
                 }
-                val pending = recovered.filterIsInstance<ImportResult.EncodingRequired>().firstOrNull()
-                if (pending != null) {
-                    val previews = withContext(ioDispatcher) { management?.preview(pending.stagingPath).orEmpty() }
-                    mutableState.update { it.copy(importing = ImportUiState.SelectEncoding(pending.jobId, DocumentOrigin.PICKER, previews)) }
-                }
+                recovered.filterIsInstanceTo(recoveredChoices)
+                if (recoveredChoices.isNotEmpty()) showNextChoice()
                 else if (recovered.any { it is ImportResult.Failure }) {
                     mutableState.update { it.copy(importing = ImportUiState.Error("중단된 가져오기를 정리했습니다. 임시 권한이 만료된 파일은 다시 선택해 주세요.")) }
                 }
@@ -315,7 +314,29 @@ class AppViewModel(
         }
     }
     fun confirmShare() { (state.value.importing as? ImportUiState.ConfirmShare)?.let { runImport(it.document) } }
-    fun dismissImport() { mutableState.update { it.copy(importing = ImportUiState.Idle) } }
+    fun dismissImport() {
+        if (state.value.importing is ImportUiState.SelectEncoding || state.value.importing is ImportUiState.Working) return
+        showNextChoice()
+    }
+
+    private fun showNextChoice() {
+        val next = recoveredChoices.removeFirstOrNull()
+        if (next == null) mutableState.update { it.copy(importing = ImportUiState.Idle) }
+        else showChoice(next, DocumentOrigin.PICKER)
+    }
+
+    private fun showChoice(choice: ImportResult.EncodingRequired, origin: DocumentOrigin) {
+        previewJob?.cancel()
+        val dialog = ImportUiState.SelectEncoding(choice.jobId, origin, displayName = choice.displayName)
+        mutableState.update { it.copy(importing = dialog) }
+        // Only load the current preview. A slow provider must not replace a later choice.
+        previewJob = viewModelScope.launch {
+            val previews = try { withContext(ioDispatcher) { management?.preview(choice.stagingPath).orEmpty() } }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { return@launch }
+            mutableState.update { if (it.importing === dialog) it.copy(importing = dialog.copy(previews = previews)) else it }
+        }
+    }
     fun showBook(book: Book?) { mutableState.update { it.copy(selectedBook = book) } }
     fun requestDelete(book: Book?) { mutableState.update { it.copy(deletingBook = book) } }
 
@@ -495,6 +516,8 @@ class AppViewModel(
     fun selectImportEncoding(encodingId: String) {
         batchChoice?.let { it.complete(encodingId); return }
         val pending = state.value.importing as? ImportUiState.SelectEncoding ?: return
+        if (importJob?.isActive == true) return
+        previewJob?.cancel()
         launchImport(pending.origin) { service, progress -> service.selectEncoding(pending.jobId, encodingId, progress) }
     }
 
@@ -528,16 +551,21 @@ class AppViewModel(
         }
     }
 
-    private suspend fun acceptImportResult(result: ImportResult, origin: DocumentOrigin) {
-        val previews = if (result is ImportResult.EncodingRequired) withContext(ioDispatcher) { management?.preview(result.stagingPath).orEmpty() } else emptyList()
-        mutableState.update { it.copy(importing = when (result) {
-            is ImportResult.Success -> if (origin == DocumentOrigin.VIEW) ImportUiState.Idle else ImportUiState.Complete(result)
-            is ImportResult.Failure -> ImportUiState.Error(importErrorMessage(result.code), result.code, (it.importing as? ImportUiState.Working)?.progress?.phase)
-            is ImportResult.EncodingRequired -> ImportUiState.SelectEncoding(result.jobId, origin, previews)
-        }) }
-        if (result is ImportResult.Success) {
-            refreshLibrary()
-            if (origin == DocumentOrigin.VIEW) openBook(result.book)
+    private fun acceptImportResult(result: ImportResult, origin: DocumentOrigin) {
+        when (result) {
+            is ImportResult.EncodingRequired -> showChoice(result, origin)
+            is ImportResult.Failure -> mutableState.update {
+                it.copy(importing = ImportUiState.Error(importErrorMessage(result.code), result.code,
+                    (it.importing as? ImportUiState.Working)?.progress?.phase))
+            }
+            is ImportResult.Success -> {
+                refreshLibrary()
+                if (recoveredChoices.isNotEmpty()) showNextChoice()
+                else mutableState.update {
+                    it.copy(importing = if (origin == DocumentOrigin.VIEW) ImportUiState.Idle else ImportUiState.Complete(result))
+                }
+                if (origin == DocumentOrigin.VIEW) openBook(result.book)
+            }
         }
     }
 
@@ -545,8 +573,13 @@ class AppViewModel(
         if (state.value.batch?.active == true) { importJob?.cancel(); return }
         val pending = state.value.importing as? ImportUiState.SelectEncoding
         if (pending != null) {
-            viewModelScope.launch {
-                try { withContext(ioDispatcher) { management?.cancelEncoding(pending.jobId) }; dismissImport() }
+            if (importJob?.isActive == true) return
+            importJob = viewModelScope.launch {
+                try {
+                    withContext(ioDispatcher) { management?.cancelEncoding(pending.jobId) }
+                    previewJob?.cancel()
+                    showNextChoice()
+                }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { mutableState.update { it.copy(notice = importErrorMessage(ImportErrorCode.DATABASE_UNAVAILABLE)) } }
             }

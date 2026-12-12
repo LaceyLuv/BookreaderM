@@ -34,6 +34,62 @@ class ArchiveProgressControllerTest {
         }
         override suspend fun flush() = Unit
     }
+    @Test fun errorRemainsAfterDelayedActivation() = runTest {
+        val memory = Memory().apply { waitActivation = CompletableDeferred() }
+        val c = ArchiveProgressController(book(), memory, this)
+        runCurrent()
+        c.restored(0)
+        runCurrent()
+        c.restorationFailed()
+        assertEquals(ArchiveReaderPhase.ERROR, c.state.value.phase)
+        memory.waitActivation!!.complete(Unit)
+        runCurrent()
+        assertNull(c.readySession())
+        c.userAnchor(0, epub("zero.xhtml"), 0.0)
+        val phase = c.state.value.phase
+        c.close()
+        assertEquals(ArchiveReaderPhase.ERROR, phase)
+        assertTrue(memory.events.isEmpty())
+    }
+    @Test fun returningToSavedPositionClearsFailure() = runTest {
+        val memory = Memory()
+        val c = ArchiveProgressController(book(), memory, this)
+        runCurrent()
+        c.restored(0)
+        runCurrent()
+        c.userAnchor(0, epub("a.xhtml"), 10.0)
+        c.flush()
+        memory.fail = true
+        c.userAnchor(0, epub("b.xhtml"), 20.0)
+        c.flush()
+        assertTrue(c.state.value.saveError)
+        memory.fail = false
+        c.userAnchor(0, epub("a.xhtml"), 10.0)
+        c.flush()
+        assertFalse(c.state.value.saveError)
+        assertEquals(1, memory.events.size)
+        c.close()
+    }
+    @Test fun unchangedAnchorCannotHideFlushFailure() = runTest {
+        val memory = Memory()
+        var failFlush = true
+        val access = object : ReaderProgressAccess by memory {
+            override suspend fun flush() { check(!failFlush) }
+        }
+        val controller = ArchiveProgressController(book(), access, this)
+        try {
+            runCurrent(); controller.restored(0); runCurrent()
+            controller.userAnchor(0, epub("a.xhtml"), 10.0)
+            controller.flush()
+            advanceTimeBy(1100); runCurrent()
+            assertTrue(controller.state.value.saveError)
+            failFlush = false
+            controller.flush()
+            assertFalse(controller.state.value.saveError)
+            assertEquals(1, memory.events.size)
+        } finally { controller.close() }
+    }
+
     @Test fun failedOrUnsupportedReadCannotActivateOrWriteDefaults() = runTest {
         for (read in listOf(ProgressReadResult.Error(ProgressErrorCode.DATABASE_UNAVAILABLE),
             ProgressReadResult.Found(ReadingProgress("book", TxtLocator("revision", TxtLocatorPayload(25)), 10.0, 1, 1, 1)))) {

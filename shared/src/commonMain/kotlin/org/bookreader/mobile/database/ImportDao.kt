@@ -14,6 +14,13 @@ interface ImportDao {
     @Update suspend fun updateJob(job: ImportJobEntity)
     @Query("SELECT * FROM import_jobs WHERE id = :id") suspend fun findJob(id: String): ImportJobEntity?
     @Query("SELECT * FROM import_jobs ORDER BY createdAt, id") suspend fun listJobs(): List<ImportJobEntity>
+    // Older installations retained terminal rows even after file cleanup.
+    @Query("""UPDATE import_jobs SET displayName = '', sourceUri = NULL, sourceSha256 = NULL
+        WHERE state IN ('COMMITTED','FAILED','CANCELLED')
+        AND (displayName != '' OR sourceUri IS NOT NULL OR sourceSha256 IS NOT NULL)""")
+    suspend fun redactLegacyJobs()
+    @Query("DELETE FROM import_jobs WHERE id = :id AND state IN ('COMMITTED','FAILED','CANCELLED')")
+    suspend fun forgetCleanedJob(id: String)
     @Query("SELECT * FROM books WHERE sourceSha256 = :hash AND sourceByteSize = :bytes")
     suspend fun findDuplicate(hash: String, bytes: Long): BookEntity?
     @Query("SELECT COUNT(*) FROM books WHERE managedRelativePath = :path") suspend fun references(path: String): Int
@@ -42,7 +49,7 @@ interface ImportDao {
             existing.availability == "DELETING" -> throw ImportFailure(ImportErrorCode.BOOK_DELETING)
             else -> throw ImportFailure(ImportErrorCode.EXISTING_COPY_UNAVAILABLE)
         }
-        updateJob(job.copy(state = "COMMITTED", committedBookId = committed.id, updatedAt = now))
+        updateJob(job.redacted().copy(state = "COMMITTED", committedBookId = committed.id, updatedAt = now))
         return committed
     }
 

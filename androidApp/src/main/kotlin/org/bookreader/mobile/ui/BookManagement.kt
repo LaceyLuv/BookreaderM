@@ -32,7 +32,8 @@ sealed interface ImportUiState {
     data object Idle : ImportUiState
     data class ConfirmShare(val document: IncomingDocument) : ImportUiState
     data class Working(val progress: ImportProgress? = null) : ImportUiState
-    data class SelectEncoding(val jobId: String, val origin: org.bookreader.mobile.importing.DocumentOrigin, val previews: List<org.bookreader.mobile.encoding.TxtEncodingPreview> = emptyList()) : ImportUiState
+    data class SelectEncoding(val jobId: String, val origin: org.bookreader.mobile.importing.DocumentOrigin, val previews: List<org.bookreader.mobile.encoding.TxtEncodingPreview> = emptyList(),
+        val displayName: String = "") : ImportUiState
     data class Complete(val result: ImportResult.Success) : ImportUiState
     data class Error(
         val message: String,

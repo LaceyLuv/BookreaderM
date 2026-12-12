@@ -86,3 +86,17 @@ Android unit 41/shared JVM 45 failure/error/skipped 0, lint 20 Hint 및 앱/test
 새 actual ordinary Android 25/host 2 stages/fixture PNG 4개는 device `37879616383`에서 PASS다.
 외부 VIEW와 Room owner 회귀가 PASS했지만 이전 SQLite 오류의 내부 원인 확정 근거는 아니다.
 원본 native XML/PID 종료 proof/raw host stage/PNG는 `../evidence/m02-m03-validation/remote-2be610a-device/`에 보존한다.
+
+## 2026-12-12 작업 기록 보존 기간
+
+완료된 작업을 계속 보관하면 책을 삭제한 뒤에도 원본 정보가 남고 시작 시 같은 파일을 반복해서 확인한다.
+반대로 DB 반영 직후 작업 행을 삭제하면 파일 정리에 실패해도 다음 실행에서 재시도할 수 없다.
+
+따라서 COMMITTED, FAILED, CANCELLED 전환과 함께 작업 행의 파일명, 원본 URI, SHA-256을 지운다.
+기존 버전의 종료된 행은 복구 시작 시 같은 방식으로 처리한다. 소유 경로와 책의 파일 참조를 확인하고
+파일 정리가 끝난 뒤 작업 행을 삭제한다. 정리 실패 시 재시도에 필요한 경로가 유지된다.
+진행 중인 작업과 등록된 책의 정보는 유지한다. 스키마 변경은 없다.
+이 정책은 논리적 DB 삭제에 해당하며 저장 매체의 잔여 데이터 소거까지 보장하지 않는다.
+
+검증은 ImportCoordinatorTest의 deletedBookLeavesNoSourceMetadata,
+legacyTerminalJobsAreRedactedEvenWhenCleanupFailsThenRetired 및 기존 중단 복구 테스트를 따른다.

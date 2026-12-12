@@ -1,3 +1,7 @@
+## 2026-12-12 BookreaderM 0.8.4 (versionCode 16)
+
+기준 afb30f89. androidApp의 리더 컨트롤러·서재 UI와 shared의 가져오기 작업 및 DAO를 변경했다. 0.8.3의 일괄 가져오기와 복원 안내를 유지했다. scripts/required-tests.json과 ADR 0002를 갱신했다. 서명과 테스트 결과는 빌드 후 확인한다. 기기 검증은 미실행이다.
+
 ## 2026-11-28 `0.8.3` (code 15) 열기·페이지 넘김 속도 4단계 구조 전면 최적화 및 서명 APK 검증
 
 사용자 승인("1단계부터 4단계까지 끝까지 완수해줘")에 따라 4개 독립 PR([PR #17](https://github.com/LaceyLuv/BookreaderM/pull/17) → [PR #18](https://github.com/LaceyLuv/BookreaderM/pull/18) → [PR #19](https://github.com/LaceyLuv/BookreaderM/pull/19) → [PR #20](https://github.com/LaceyLuv/BookreaderM/pull/20))을 단계별로 구현·CI 검증·`main` 병합 완료하고(`fc4a72f06562601d77562fdfca2a49c446fbc917`, `0.8.3`/versionCode 15/Room 9 14개 테이블·`ReaderSettingsCodec` v1 유지), 동일 영구 서명키로 `BookreaderM-0.8.3-code15-signed.apk`를 빌드·재다운로드 검증했다. 모든 보안·무결성·진행도 보호 계약(SHA-256/CRC fail-closed, 복원 완료 전 진행도 저장 금지, Room 9 스키마 유지)을 유지했다.

@@ -442,6 +442,7 @@ internal fun ImportSelectEncodingDialog(
                 modifier = Modifier.heightIn(max = 420.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (state.displayName.isNotBlank()) item { Text(state.displayName, maxLines = 2) }
                 item(key = "import_encoding_header") {
                     Text(
                         text = "자동으로 읽을 수 없습니다. 내부 복사본에 사용할 인코딩을 선택해 주세요.",

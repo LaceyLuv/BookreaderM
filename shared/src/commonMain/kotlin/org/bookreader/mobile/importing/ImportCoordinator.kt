@@ -156,8 +156,7 @@ class ImportCoordinator(
         val committed = dao.commitImport(job.id, candidate, now())
         faultHook.reached(ImportCheckpoint.COMMITTED)
         try {
-            removeUnreferenced(job.stagingPath)
-            if (committed.managedRelativePath != job.finalRelativePath) removeUnreferenced(job.finalRelativePath)
+            cleanTerminalJob(job)
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
             // The transaction already committed. Cleanup remains retryable on the next recovery.
@@ -170,6 +169,7 @@ class ImportCoordinator(
     /** Returns pending encoding choices/recovered imports; interrupted source copies require reselection. */
     suspend fun recover(): List<ImportResult> = managedOperations.withLock {
         val outcomes = mutableListOf<ImportResult>()
+        dao.redactLegacyJobs()
         for (book in dao.deletingBooks()) finishDelete(book)
         for (job in dao.listJobs()) {
             currentCoroutineContext().ensureActive()
@@ -193,8 +193,7 @@ class ImportCoordinator(
                     "NEW", "COPYING" -> { fail(job.id, "FAILED", ImportErrorCode.INTERRUPTED); outcomes += ImportResult.Failure(ImportErrorCode.INTERRUPTED) }
                     "COMMITTED", "FAILED", "CANCELLED" -> {
                         // COMMITTED is terminal, including after deletion: it never recreates a book.
-                        removeUnreferenced(job.stagingPath)
-                        removeUnreferenced(job.finalRelativePath)
+                        cleanTerminalJob(job)
                     }
                     else -> outcomes += ImportResult.Failure(ImportErrorCode.INVALID_JOURNAL)
                 }
@@ -266,14 +265,20 @@ class ImportCoordinator(
     private suspend fun fail(id: String, state: String, code: ImportErrorCode) {
         try {
             val job = dao.findJob(id) ?: return
-            if (!owns(job) || job.state == "COMMITTED") return
-            dao.updateJob(job.copy(state = state, failureCode = code.name, updatedAt = now()))
-            try { removeUnreferenced(job.stagingPath) }
-            finally { removeUnreferenced(job.finalRelativePath) }
+            if (!owns(job) || job.state in setOf("COMMITTED", "FAILED", "CANCELLED")) return
+            dao.updateJob(job.redacted().copy(state = state, failureCode = code.name, updatedAt = now()))
+            cleanTerminalJob(job)
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
             // Preserve the original failure/cancellation. Journal recovery retries failed cleanup.
         }
+    }
+
+    // Keep a retryable journal until both paths are accounted for, including after a crash.
+    private suspend fun cleanTerminalJob(job: ImportJobEntity) {
+        try { removeUnreferenced(job.stagingPath) }
+        finally { removeUnreferenced(job.finalRelativePath) }
+        dao.forgetCleanedJob(job.id)
     }
 
     private suspend fun removeUnreferenced(path: String) { if (dao.references(path) == 0) files.remove(path) }

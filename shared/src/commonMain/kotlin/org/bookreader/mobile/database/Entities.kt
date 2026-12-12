@@ -84,7 +84,9 @@ data class ImportJobEntity(
     val committedBookId: String? = null,
     val failureCode: String? = null,
     @androidx.room.ColumnInfo(defaultValue = "'TXT'") val format: String = "TXT",
-)
+) {
+    fun redacted() = copy(displayName = "", sourceUri = null, sourceSha256 = null)
+}
 
 @Entity(tableName = "app_metadata")
 data class AppMetadataEntity(@PrimaryKey val key: String, val value: Long)

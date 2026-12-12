@@ -14,7 +14,9 @@ import org.bookreader.mobile.repository.*
 enum class ArchiveReaderPhase { LOADING_PROGRESS, RESTORING, READY, REFLOWING, ERROR, CLOSED }
 data class ArchiveProgressState(val phase: ArchiveReaderPhase = ArchiveReaderPhase.LOADING_PROGRESS,
     val generation: Int = 0, val original: ContentLocator? = null, val accepted: ContentLocator? = null,
-    val saveError: Boolean = false)
+    val writeFailed: Boolean = false, val flushFailed: Boolean = false) {
+    val saveError: Boolean get() = writeFailed || flushFailed
+}
 
 /** Shared persistence owner for SDK/image hosts. Only an actual restored host may activate a session. */
 class ArchiveProgressController(val book: Book, private val progress: ReaderProgressAccess, parent: CoroutineScope) {
@@ -46,7 +48,11 @@ class ArchiveProgressController(val book: Book, private val progress: ReaderProg
                 is ProgressReadResult.Error -> error("Cannot read previous progress")
             }
             currentCoroutineContext().ensureActive()
-            mutableState.value = ArchiveProgressState(ArchiveReaderPhase.RESTORING, original = original, accepted = original)
+            mutableState.update {
+                if (it.phase == ArchiveReaderPhase.LOADING_PROGRESS)
+                    it.copy(phase = ArchiveReaderPhase.RESTORING, original = original, accepted = original)
+                else it
+            }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { mutableState.update { it.copy(phase = ArchiveReaderPhase.ERROR) } }
     }
@@ -54,26 +60,44 @@ class ArchiveProgressController(val book: Book, private val progress: ReaderProg
     fun readySession(): ProgressSession? = session.takeIf { !closing && state.value.phase == ArchiveReaderPhase.READY }
 
     fun beginReflow(): Int {
-        val before = state.value
-        if (!closing && before.phase == ArchiveReaderPhase.READY)
-            mutableState.update { it.copy(phase = ArchiveReaderPhase.REFLOWING, generation = it.generation + 1) }
+        mutableState.update {
+            if (!closing && it.phase == ArchiveReaderPhase.READY)
+                it.copy(phase = ArchiveReaderPhase.REFLOWING, generation = it.generation + 1)
+            else it
+        }
         return state.value.generation
+    }
+
+    // A save or flush can update diagnostics while a host restores its layout.
+    private fun markReady(before: ArchiveProgressState): Boolean {
+        while (!closing) {
+            val current = state.value
+            if (current.phase != before.phase || current.generation != before.generation) return false
+            if (mutableState.compareAndSet(current, current.copy(phase = ArchiveReaderPhase.READY))) return true
+        }
+        return false
     }
 
     fun restored(generation: Int) {
         val before = state.value
         if (closing || before.generation != generation || before.phase !in setOf(ArchiveReaderPhase.RESTORING, ArchiveReaderPhase.REFLOWING)) return
-        if (session != null) { mutableState.update { it.copy(phase = ArchiveReaderPhase.READY) }; return }
+        if (session != null) {
+            markReady(before)
+            return
+        }
         if (activation?.isActive == true) return
         activation = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val result = progress.startReadySession(book.id, requireNotNull(book.currentRevision), before.original)
                 currentCoroutineContext().ensureActive()
-                if (closing || state.value.generation != generation) return@launch
+                if (closing || state.value.phase != before.phase || state.value.generation != generation) return@launch
                 if (result !is ReadySessionResult.Ready) error("Activation failed")
                 require(result.session.bookId == book.id && result.session.contentRevision == book.currentRevision && result.session.sessionEpoch > 0)
                 session = result.session
-                mutableState.update { it.copy(phase = ArchiveReaderPhase.READY) }
+                if (!markReady(before)) {
+                    session = null
+                    return@launch
+                }
                 sampler = scope.launch { while (true) { delay(1000); persist() } }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { mutableState.update { it.copy(phase = ArchiveReaderPhase.ERROR) } }
@@ -82,7 +106,12 @@ class ArchiveProgressController(val book: Book, private val progress: ReaderProg
     }
 
     /** A renderer failure does not authorize a chapter-zero fallback or a progress write. */
-    fun restorationFailed() { if (!closing) mutableState.update { it.copy(phase = ArchiveReaderPhase.ERROR) } }
+    fun restorationFailed() {
+        if (closing) return
+        mutableState.update { it.copy(phase = ArchiveReaderPhase.ERROR) }
+        load.cancel()
+        activation?.cancel()
+    }
 
     fun userAnchor(generation: Int, locator: ContentLocator, percent: Double?) {
         if (closing || state.value.phase != ArchiveReaderPhase.READY || state.value.generation != generation) return
@@ -108,7 +137,10 @@ class ArchiveProgressController(val book: Book, private val progress: ReaderProg
         val captured = session ?: return@withLock
         val anchor = pending ?: return@withLock
         // Only READY user input can populate pending. Preserve it through renderer errors/close.
-        if (anchor == committed) return@withLock
+        if (anchor == committed) {
+            mutableState.update { if (it.writeFailed) it.copy(writeFailed = false) else it }
+            return@withLock
+        }
         val event = ProgressWriteEvent(captured, ++sequence, anchor.locator, anchor.percent)
         // Do not abandon a successful DB acknowledgement when a newer settling job cancels us.
         withContext(NonCancellable) {
@@ -116,15 +148,18 @@ class ArchiveProgressController(val book: Book, private val progress: ReaderProg
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { ProgressWriteResult.Error(ProgressErrorCode.DATABASE_UNAVAILABLE) }
         if (result == ProgressWriteResult.Committed) committed = anchor
-        mutableState.update { it.copy(saveError = result != ProgressWriteResult.Committed) }
+        mutableState.update { it.copy(writeFailed = result != ProgressWriteResult.Committed) }
         }
     }
 
     suspend fun flush() {
         persist()
-        try { progress.flush() }
+        try {
+            progress.flush()
+            mutableState.update { if (it.flushFailed) it.copy(flushFailed = false) else it }
+        }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { mutableState.update { it.copy(saveError = true) } }
+        catch (_: Exception) { mutableState.update { it.copy(flushFailed = true) } }
     }
 
     suspend fun close() = closingMutex.withLock {

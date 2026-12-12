@@ -1,3 +1,7 @@
+## 2026-12-12 BookreaderM 0.8.4 (versionCode 16)
+
+가져오기 작업의 개인정보 및 정리 완료 행 삭제, 복원 실패 후 늦은 응답 차단, 저장 오류 표시 갱신, 인코딩 선택 대기열을 적용했다. Room 9를 유지하고 필수 회귀 7개를 추가했다.
+
 ## 2026-11-28 최신 — Issue #3 (Phase 4-2) 책·사용자 글꼴 원본 선택 백업 및 재개 커밋 구현·자동 검증 완료
 
 - PR #7 검증 기준(`0ce19a0a`) 위 `gemini/phase4-2-asset-backup` 브랜치에서 [Issue #3](https://github.com/LaceyLuv/BookreaderM/issues/3)(Phase 4-2)을 구현했다([ADR 0013](adr/0013-resumable-asset-backup.md)).
