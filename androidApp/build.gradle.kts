@@ -13,8 +13,8 @@ android {
         applicationId = "org.bookreader.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "0.8.5"
+        versionCode = 18
+        versionName = "0.8.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     val releaseKeystorePath = System.getenv("BOOKREADER_KEYSTORE_PATH").orEmpty()

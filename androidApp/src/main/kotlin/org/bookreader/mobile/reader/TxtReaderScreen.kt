@@ -1,5 +1,6 @@
 package org.bookreader.mobile.reader
 
+import org.bookreader.mobile.settings.TxtMenuGesture
 import org.bookreader.mobile.R
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -210,6 +211,7 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
+            val selectable = touchExploration || settings.txtMenuGesture == TxtMenuGesture.DOUBLE_TAP
             val gesturesEnabled = !touchExploration &&
                 (state.phase == TxtReaderPhase.READY || (!scrollMode && state.phase == TxtReaderPhase.REFLOWING && hasDisplayed))
             Box(Modifier.fillMaxSize().padding(bottom = ReaderPageStatusHeight).onSizeChanged { bodyViewport = it }.readerGestures(
@@ -220,7 +222,8 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
                     fraction > .75f -> move(1)
                     else -> controlsVisible = !controlsVisible
                 } },
-                onDoubleTap = { showMenu = !showMenu },
+                menuGesture = settings.txtMenuGesture,
+                onMenu = { showMenu = true },
                 onPage = { move(it) },
                 onDragOffset = {
                     dragOffsetPx.floatValue =
@@ -234,6 +237,7 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
                     typography,
                     background,
                     Modifier.fillMaxSize().background(background).padding(horizontal = settings.marginDp.dp, vertical = 12.dp),
+                    selectable = selectable,
                     turnBridge = pageTurnBridge,
                     highlights = highlights,
                     dragOffsetPx = { dragOffsetPx.floatValue },
@@ -268,7 +272,7 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
                                 DisposableEffect(layouts, index) {
                                     onDispose { layouts.remove(index) }
                                 }
-                                androidx.compose.foundation.text.selection.SelectionContainer {
+                                TxtSelection(selectable) {
                                     Text(
                                         highlightedTxt(state.cache.fragments[index].start, requireNotNull(text), highlights),
                                         style = typography,

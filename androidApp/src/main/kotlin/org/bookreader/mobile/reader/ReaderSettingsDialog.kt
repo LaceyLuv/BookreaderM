@@ -1,5 +1,6 @@
 package org.bookreader.mobile.reader
 
+import org.bookreader.mobile.settings.TxtMenuGesture
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -609,6 +610,28 @@ fun ReaderSettingsDialog(
                             }
                         }
                         ReaderSettingsSection("기본 동작") {
+                            if (!epubMode) {
+                                Text("TXT 읽기 메뉴 열기", style = MaterialTheme.typography.labelLarge)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TxtMenuGesture.entries.forEach { gesture ->
+                                        FilterChip(
+                                            selected = global.txtMenuGesture == gesture,
+                                            onClick = { global = global.copy(txtMenuGesture = gesture) },
+                                            colors = chipColors,
+                                            label = {
+                                                Text(when (gesture) {
+                                                    TxtMenuGesture.DOUBLE_TAP -> "더블 터치"
+                                                    TxtMenuGesture.LONG_PRESS -> "길게 누르기"
+                                                })
+                                            },
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "길게 누르기를 선택하면 본문 선택 대신 읽기 메뉴가 열립니다.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                             Text(
                                 text = "기본 읽기 방식",
                                 style = MaterialTheme.typography.labelLarge,

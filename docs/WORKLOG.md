@@ -2368,3 +2368,10 @@ git diff --check
 ```
 
 기존 단위 95+124+19 PASS. 임시 Robolectric 4.16.1 환경에서 `./gradlew --offline -I /tmp/readerui/test.gradle :androidApp:testDebugUnitTest --tests "*ReaderSettingsDialogTest"`로 API 34 기본 화면 3건, API 34·36 폭 320dp 6건 PASS(exit 0). 증거는 /tmp/readerui/api34.xml 및 small.xml이다. 초기 SDK 다운로드 실패와 API 36 Java 버전 불일치(exit 1)는 로컬 SDK JAR 및 Java 21 테스트 런처로 해결했다. 임시 중간 프레임 검사는 최초 2건 FAIL(exit 1) 후 확장 레이아웃 측정을 기다리고 시계를 진행해 408→278→166px 이동을 확인했다. 프로젝트 의존성 변경 없음. 연결 기기 부재로 실제 기기 테스트 NOT_RUN. 기존 0.8.4 서명본에는 미포함이다.
+
+## TXT 읽기 메뉴 제스처 선택
+ReaderSettings에 txtMenuGesture 기본값을 추가했다. ReaderSettingsDialog, TxtReaderScreen, TxtPageContent, ReaderGestureSurface에서 TXT 메뉴 호출과 본문 선택을 분리했다. 터치 탐색 시 본문 선택을 유지한다. ReaderSettingsRepositoryTest, ReaderSettingsDialogTest, ReaderGestureSurfaceTest에 저장·복원과 제스처 회귀 검사를 추가했다.
+
+- PASS (exit 0) `source /workspace/toolchains/mobile-env.sh` 후 `./gradlew --offline :shared:jvmTest :androidApp:compileDebugAndroidTestKotlin :androidApp:testDebugUnitTest` — /tmp/gesture-build.log
+- 임시 Robolectric API 34, 320dp 환경에서 `bash /tmp/run-gesture.sh`로 테스트 두 파일에 실행기 주석을 붙여 `./gradlew --offline -I /tmp/readerui/test.gradle :androidApp:testDebugUnitTest --tests '*ReaderSettingsDialogTest' --tests '*ReaderGestureSurfaceTest' :androidApp:compileDebugAndroidTestKotlin` 실행. 첫 실행에서 시스템 가장자리에서 시작한 스와이프의 페이지 이동 기대가 FAIL (exit 1, /tmp/gesture-ui.log). 본문 안쪽에서 시작하도록 입력 수정 후 9건 PASS (exit 0, /tmp/gesture-ui2.log).
+- PASS (exit 0) `git diff --check`. 실기기 NOT_RUN (`adb devices` 연결 없음). 다음 검증은 기기에서 두 모드의 메뉴 호출과 본문 선택 전환 확인. 기존 서명 APK 미포함.

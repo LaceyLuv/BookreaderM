@@ -17,10 +17,11 @@ class ReaderSettingsRepositoryTest {
         val book = db.bookDao().findBook("a")
         val progress = db.progressDao().findProgress("a", "revision")
         assertEquals(PageTransition.NONE, ReaderSettingsCodec.readGlobal(1, "{\"font\":\"SERIF\"}").pageTransition)
+        assertEquals(TxtMenuGesture.DOUBLE_TAP, ReaderSettingsCodec.readGlobal(1, "{}").txtMenuGesture)
         assertNull(ReaderSettingsCodec.readGlobal(1, "{}").customFontId)
         assertEquals(ReaderFontWeight.NORMAL, ReaderSettingsCodec.readGlobal(1, "{}").fontWeight)
         val global = ReaderSettings(font = ReaderFont.NANUM_MYEONGJO, fontSizeSp = 24f, theme = ReaderTheme.SEPIA,
-            pageTransition = PageTransition.SLIDE, customFontId = "a".repeat(64), fontWeight = ReaderFontWeight.BOLD)
+            txtMenuGesture = TxtMenuGesture.LONG_PRESS, pageTransition = PageTransition.SLIDE, customFontId = "a".repeat(64), fontWeight = ReaderFontWeight.BOLD)
         assertEquals(ReaderSettingsWrite.SAVED, repository.save(first, global, BookReaderPreferences(TxtReadingMode.PAGES)))
         val saved = assertIs<ReaderSettingsRead.Ready>(repository.load("a")).value
         assertEquals(global.copy(readingMode = TxtReadingMode.PAGES), saved.effective)

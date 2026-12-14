@@ -1,5 +1,6 @@
 package org.bookreader.mobile.reader
 
+import org.bookreader.mobile.settings.TxtMenuGesture
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
@@ -15,6 +16,56 @@ import org.junit.Test
 
 class ReaderGestureSurfaceTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun longPressOpensOnceBeforeReleaseAndIgnoresDragAndCancellation() {
+        var menus = 0
+        var taps = 0
+        var pages = 0
+        compose.setContent {
+            Box(Modifier.fillMaxSize().testTag("surface").readerGestures(
+                enabled = true, pageMode = true, onTap = { taps++ }, onMenu = { menus++ },
+                onPage = { pages++ }, menuGesture = TxtMenuGesture.LONG_PRESS,
+            )) {
+                TxtSelection(false) { Text("본문 ".repeat(500), Modifier.fillMaxSize()) }
+            }
+        }
+        val surface = compose.onNodeWithTag("surface")
+        surface.performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(1200)
+        compose.runOnIdle { assertEquals(1, menus) }
+        surface.performTouchInput { up() }
+        surface.performTouchInput { down(center); cancel() }
+        surface.performTouchInput { swipe(Offset(width * .8f, centerY), Offset(width * .2f, centerY), 350) }
+        surface.performTouchInput { doubleClick(center) }
+        compose.mainClock.advanceTimeBy(1200)
+        compose.runOnIdle {
+            assertEquals(1, menus)
+            assertEquals(1, pages)
+            assertEquals(2, taps)
+        }
+    }
+
+    @Test fun scrollModeUsesOnlyTheSelectedMenuGesture() {
+        var gesture by mutableStateOf(TxtMenuGesture.DOUBLE_TAP)
+        var menus = 0
+        compose.setContent {
+            Box(Modifier.fillMaxSize().testTag("surface").readerGestures(
+                enabled = true, pageMode = false, onTap = {}, onMenu = { menus++ },
+                onPage = {}, menuGesture = gesture,
+            ))
+        }
+        val surface = compose.onNodeWithTag("surface")
+        surface.performTouchInput { doubleClick(center) }
+        compose.runOnIdle {
+            assertEquals(1, menus)
+            gesture = TxtMenuGesture.LONG_PRESS
+        }
+        surface.performTouchInput { swipeUp() }
+        surface.performTouchInput { doubleClick(center) }
+        compose.runOnIdle { assertEquals(1, menus) }
+        surface.performTouchInput { longClick(center) }
+        compose.runOnIdle { assertEquals(2, menus) }
+    }
 
     @Test fun repeatedSideAndCenterTapsUseCurrentCallbacksIncludingOuterEdge() {
         var page by mutableIntStateOf(5)
@@ -76,7 +127,7 @@ class ReaderGestureSurfaceTest {
                         enabled = true,
                         pageMode = true,
                         onTap = {},
-                        onDoubleTap = {},
+                        onMenu = {},
                         onPage = { page = renderedPage + it },
                         onDragOffset = { dragHistory += it },
                     ),

@@ -1,5 +1,6 @@
 package org.bookreader.mobile.reader
 
+import org.bookreader.mobile.settings.TxtMenuGesture
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.Modifier
@@ -23,17 +24,19 @@ fun Modifier.readerGestures(
     enabled: Boolean,
     pageMode: Boolean,
     onTap: (Float) -> Unit,
-    onDoubleTap: () -> Unit,
+    onMenu: () -> Unit,
     onPage: (Int) -> Unit,
     onDragOffset: (Float) -> Unit = {},
+    menuGesture: TxtMenuGesture = TxtMenuGesture.DOUBLE_TAP,
 ): Modifier = composed {
     val enabledState by rememberUpdatedState(enabled)
     val pageModeState by rememberUpdatedState(pageMode)
     val tap by rememberUpdatedState(onTap)
-    val doubleTap by rememberUpdatedState(onDoubleTap)
+    val openMenu by rememberUpdatedState(onMenu)
     val page by rememberUpdatedState(onPage)
     val dragOffset by rememberUpdatedState(onDragOffset)
-    pointerInput(pageMode) {
+    pointerInput(pageMode, menuGesture, enabled) {
+        val longPress = menuGesture == TxtMenuGesture.LONG_PRESS
         coroutineScope {
             var pendingTap: Job? = null
             var previousUp = Long.MIN_VALUE
@@ -54,6 +57,16 @@ fun Modifier.readerGestures(
                 var moved = false
                 var draggingHorizontal = false
                 var last = down
+                var menuOpened = false
+                val timeout = viewConfiguration.longPressTimeoutMillis
+                val hold = if (longPress) launch {
+                    delay(timeout)
+                    if (enabledState) {
+                        menuOpened = true
+                        lastReaderGestureTrace = "longPress"
+                        openMenu()
+                    }
+                } else null
                 try {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Final)
@@ -68,6 +81,8 @@ fun Modifier.readerGestures(
                         last = change
                         val delta = last.position - down.position
                         if (delta.getDistance() > viewConfiguration.touchSlop) moved = true
+                        if (blocked || moved) hold?.cancel()
+                        if (menuOpened) return@awaitEachGesture
                         if (!blocked && pageModeState && !atEdge) {
                             if (!draggingHorizontal && abs(delta.x) > viewConfiguration.touchSlop &&
                                 abs(delta.x) > abs(delta.y) * 1.2f
@@ -99,10 +114,17 @@ fun Modifier.readerGestures(
                         // Invoke onPage while dragOffset still reflects the finger release pixel so
                         // the pager can continue sliding seamlessly without a 1-frame snap-back.
                         page(direction)
-                    } else if (!moved && elapsed < viewConfiguration.longPressTimeoutMillis) {
+                    } else if (!moved && longPress) {
+                        if (elapsed >= timeout) {
+                            lastReaderGestureTrace = "longPress"
+                            openMenu()
+                        } else {
+                            tap(last.position.x / size.width.coerceAtLeast(1))
+                        }
+                    } else if (!moved && elapsed < timeout) {
                         if (second) {
                             lastReaderGestureTrace = "doubleTap"
-                            doubleTap()
+                            openMenu()
                         } else {
                             previousUp = last.uptimeMillis
                             previousPosition = last.position
@@ -120,6 +142,7 @@ fun Modifier.readerGestures(
                             "dx=${delta.x.toInt()},dy=${delta.y.toInt()},thr=${swipeThreshold.toInt()},w=${size.width})"
                     }
                 } finally {
+                    hold?.cancel()
                     if (draggingHorizontal) dragOffset(0f)
                 }
             }

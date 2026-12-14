@@ -55,10 +55,14 @@ class ReaderSettingsDialogTest {
                 }, onDismiss = { dismissed = true })
         }
         compose.onNodeWithTag("font_size_increase").performScrollTo().performClick()
+        compose.onNodeWithTag("reader_settings_advanced").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("길게 누르기").performScrollTo().performClick()
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithTag("reader_settings_apply").performClick()
         compose.runOnIdle {
             assertEquals(19f, submitted?.fontSizeSp)
+            assertEquals(org.bookreader.mobile.settings.TxtMenuGesture.LONG_PRESS, submitted?.txtMenuGesture)
             assertTrue(!dismissed)
             state.value = state.value.copy(settingsSaving = false, settingsError = true)
         }
@@ -67,6 +71,7 @@ class ReaderSettingsDialogTest {
         compose.onNodeWithTag("reader_settings_apply").performClick()
         compose.runOnIdle {
             assertEquals(19f, submitted?.fontSizeSp)
+            assertEquals(org.bookreader.mobile.settings.TxtMenuGesture.LONG_PRESS, submitted?.txtMenuGesture)
             state.value = state.value.copy(settingsSaving = false, settingsLoaded = loaded.copy(global = requireNotNull(submitted)))
         }
         compose.runOnIdle { assertTrue(dismissed) }

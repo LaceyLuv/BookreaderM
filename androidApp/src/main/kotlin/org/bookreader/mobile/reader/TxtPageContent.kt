@@ -76,12 +76,19 @@ private fun DrawScope.drawCachedPage(
 }
 
 @Composable
+internal fun TxtSelection(enabled: Boolean, content: @Composable () -> Unit) {
+    if (enabled) androidx.compose.foundation.text.selection.SelectionContainer(content = content)
+    else content()
+}
+
+@Composable
 fun TxtPageContent(
     controller: TxtReaderController,
     state: TxtReaderState,
     style: TextStyle,
     backgroundColor: Color,
     modifier: Modifier = Modifier,
+    selectable: Boolean,
     turnBridge: TxtPageTurnBridge? = null,
     highlights: List<org.bookreader.mobile.annotation.TxtAnnotation> = emptyList(),
     dragOffsetPx: () -> Float = { 0f },
@@ -383,7 +390,7 @@ fun TxtPageContent(
                             }
                         },
                 ) {
-                    androidx.compose.foundation.text.selection.SelectionContainer {
+                    TxtSelection(selectable) {
                         Text(
                             highlightedText,
                             style = style,
