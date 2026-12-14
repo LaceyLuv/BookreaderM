@@ -138,6 +138,7 @@ fun BookReaderApp(model: AppViewModel, onAddTxt: () -> Unit = {}, onChooseCover:
         ReaderControlTheme(darkTheme = true) {
             Surface(color = androidx.compose.ui.graphics.Color(0xFF101720), contentColor = MaterialTheme.colorScheme.onBackground) {
                 Column(Modifier.fillMaxSize().windowInsetsPadding(insets)) {
+                    state.notice?.let { LibraryNotice(it, model::dismissNotice) }
                     if (state.batch?.active != true && state.importing !is ImportUiState.Idle) ImportStatus(state.importing, model::confirmShare,
                         model::dismissImport, model::cancelImport, model::selectImportEncoding, model::openBook)
                     androidx.compose.runtime.key(reader) { org.bookreader.mobile.comic.ComicReaderScreen(reader, model::leaveReader) { model.openBook(reader.book) } }
@@ -153,6 +154,7 @@ fun BookReaderApp(model: AppViewModel, onAddTxt: () -> Unit = {}, onChooseCover:
         ReaderControlTheme(darkTheme = epubSettings?.theme?.isDarkBackground() ?: true) {
             Surface(color = paper, contentColor = MaterialTheme.colorScheme.onBackground) {
                 Column(Modifier.fillMaxSize().windowInsetsPadding(insets)) {
+                    state.notice?.let { LibraryNotice(it, model::dismissNotice) }
                     if (state.batch?.active != true && state.importing !is ImportUiState.Idle) ImportStatus(state.importing, model::confirmShare,
                         model::dismissImport, model::cancelImport, model::selectImportEncoding, model::openBook)
                     androidx.compose.runtime.key(reader) { org.bookreader.mobile.epub.EpubReaderScreen(reader, model::leaveReader) { model.openBook(reader.book) } }
@@ -168,7 +170,7 @@ fun BookReaderApp(model: AppViewModel, onAddTxt: () -> Unit = {}, onChooseCover:
         ReaderControlTheme(darkTheme = txtSettings?.theme?.isDarkBackground() ?: true) {
             Surface(color = paper, contentColor = MaterialTheme.colorScheme.onBackground) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(insets)) {
-                state.notice?.let { Text(it, modifier = Modifier.testTag("import_notice"), color = MaterialTheme.colorScheme.error) }
+                state.notice?.let { LibraryNotice(it, model::dismissNotice) }
                 if (state.batch?.active != true && (state.importing is ImportUiState.ConfirmShare || state.importing is ImportUiState.SelectEncoding ||
                     state.importing is ImportUiState.Working || state.importing is ImportUiState.Complete || state.importing is ImportUiState.Error)) {
                     ImportStatus(state.importing, model::confirmShare, model::dismissImport, model::cancelImport,

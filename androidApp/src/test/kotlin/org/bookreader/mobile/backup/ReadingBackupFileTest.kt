@@ -9,6 +9,16 @@ import org.junit.Test
 class ReadingBackupFileTest {
     private val snapshot = ReadingBackup(42L, emptyList(), listOf("나의 서재 😀"), BackupSettings(1, "{}"), null)
 
+    @Test fun exportDistinguishesOmittedOriginalsFromRecordsOnly() {
+        val partial = ExportSummary(2, 1, 1, listOf("테스트 책 · 내부 파일 없음")).message()
+        assertTrue(partial.contains("책 원본 1권"))
+        assertTrue(partial.contains("테스트 책 · 내부 파일 없음"))
+        assertTrue(partial.contains("글꼴 1개"))
+        val records = ExportSummary(2).message()
+        assertTrue(records.contains("책 원본 제외"))
+        assertFalse(records.contains("원본이 빠진"))
+    }
+
     @Test fun portableEnvelopeRoundTripsUnicodeAndDoesNotDependOnFilename() {
         val bytes = envelope()
         assertEquals(snapshot, ReadingBackupFile.decode(bytes.inputStream()))

@@ -33,7 +33,7 @@ class AndroidBookManagement(context: Context) : BookManagement {
     override suspend fun selectEncoding(jobId: String, encodingId: String, onProgress: suspend (ImportProgress) -> Unit): ImportResult =
         useCoordinator { it.resumeValidation(jobId, encodingId, onProgress) }
     override suspend fun preview(stagingPath: String) = files.preview(stagingPath)
-    override suspend fun cancelEncoding(jobId: String) { useCoordinator { it.cancelImport(jobId) } }
+    override suspend fun cancelEncoding(jobId: String) { check(useCoordinator { it.cancelImport(jobId) }) }
     override suspend fun markUnavailable(book: org.bookreader.mobile.model.Book, availability: org.bookreader.mobile.model.BookAvailability) {
         val db = AndroidDatabaseOwner.borrow(app)
         db.bookDao().markAvailability(book.id, requireNotNull(book.currentRevision), availability.name, System.currentTimeMillis(), book.activeSessionEpoch)

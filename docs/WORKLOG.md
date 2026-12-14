@@ -1,3 +1,29 @@
+## 2026-12-14 · 0.8.5 후보 (versionCode 17)
+
+기준 04a9b2c2. [사용 안내와 실기기 점검 목록](READER_0_8_5.md). ReaderSettingsDialog, ComicReaderDialogs 및 세 리더 화면에서 초안 복원, 적용 결과 확인, 실패 시 재시도를 처리했다. TXT·EPUB·만화 컨트롤러에서 진행 중인 설정 쓰기를 기다린다. ArchiveProgressController, TxtReaderController, AppViewModel, BookReaderApp에서 마지막 위치 쓰기를 한 번 더 시도하고 오류를 표시한다. 오래된 세션 거절은 재시도 대상에서 제외했다.
+
+AndroidReadingBackup, BackupController, BackupDialog에서 원본 포함 여부와 빠진 책을 알린다. BackupAssetJournal, BackupAssetRestoreCoordinator는 기존 원본 복구와 새 책 원본 복구를 구분한다. AndroidBookManagement와 ImportCoordinator에서 취소 상태를 기록한 뒤에만 선택 대기열을 진행한다. 백업 포맷, Room 스키마, applicationId는 그대로 유지한다.
+
+### 로컬 검증
+
+`source /workspace/toolchains/mobile-env.sh` 후 다음 명령은 모두 exit 0이었다. 로컬 증거는 build/review085/에 보존했다.
+
+```sh
+./gradlew --offline --continue :shared:jvmTest :androidApp:testDebugUnitTest
+./gradlew --offline --continue -I /tmp/readerui/test.gradle :androidApp:testDebugUnitTest --tests "*ReaderSettingsDialogTest"
+./gradlew --offline --continue :androidApp:assembleDebug :androidApp:assembleDebugAndroidTest :androidApp:lintDebug :androidApp:testDebugUnitTest :shared:jvmTest :epubAndroid:testDebugUnitTest :epubAndroid:lintDebug
+./scripts/enospc-check.sh
+python3 scripts/check-test-results.py android-unit androidApp/build/test-results/testDebugUnitTest
+python3 scripts/check-test-results.py shared-jvm shared/build/test-results/jvmTest
+python3 scripts/check-test-results.py epub-unit epubAndroid/build/test-results/testDebugUnitTest
+git diff --check
+```
+
+- PASS. Android 단위 99, shared JVM 125, EPUB 19, 실제 8MiB tmpfs ENOSPC 5. check.log, enospc.log와 각 모듈의 테스트 XML을 확인했다.
+- PASS. 임시 Robolectric 4.16.1, JDK 21, API 34·36, 320×560dp에서 ReaderSettingsDialogTest 4건씩 총 8건. ui.xml에 기록했다. 프로젝트 의존성에는 추가하지 않았다.
+- NOT_RUN. 실기기 덮어쓰기, TalkBack, 16KB OS, OEM 기기 이전. 이번 로컬 환경에 연결된 Android 기기가 없다. 이전 0.8.4의 기기 테스트와 구분한다.
+- 정식 서명은 저장소의 기존 GitHub Actions 워크플로가 필요하다. 공개 릴리스와 main 병합은 수행하지 않았다.
+
 ## 2026-12-12 BookreaderM 0.8.4 (versionCode 16)
 
 기준 afb30f89. androidApp의 리더 컨트롤러·서재 UI와 shared의 가져오기 작업 및 DAO를 변경했다. 0.8.3의 일괄 가져오기와 복원 안내를 유지했다. scripts/required-tests.json과 ADR 0002를 갱신했다. 서명과 테스트 결과는 빌드 후 확인한다. 기기 검증은 미실행이다.
@@ -2309,3 +2335,36 @@ c1ab039 `./gradlew :androidApp:assembleRelease :androidApp:bundleRelease` exit 0
 M01 feasibility 기준은 과거 실제 probe 5/encoding 3 PASS로 DONE, M09/M10 IN_PROGRESS, M11 BLOCKED다.
 다른 전체 milestone을 자동 완료하지 않았다. a5a7a31 native 53/1 FAIL 및 새 9dfb884 원격 미확인 결과는
 [SESSION_HANDOFF](SESSION_HANDOFF.md)에 기록했다. 물리 기기/신규 독립 리뷰/서명·배포는 NOT_RUN이다.
+
+### 0.8.4 검증 결과
+
+빌드 소스 `04a9b2c201f4dfcc03362478105e3c6c3a2611d3`. 아래 명령은 모두 exit 0이다.
+
+```sh
+./gradlew :androidApp:assembleRelease :shared:jvmTest :androidApp:testDebugUnitTest :epubAndroid:testDebugUnitTest --continue
+python3 scripts/check-test-results.py shared-jvm shared/build/test-results/jvmTest
+python3 scripts/check-test-results.py android-unit androidApp/build/test-results/testDebugUnitTest
+python3 scripts/check-test-results.py epub-unit epubAndroid/build/test-results/testDebugUnitTest
+gh workflow run build-signed-apk.yml --ref codex/release-084 -R LaceyLuv/BookreaderM
+```
+
+로컬 124+95+19 PASS. GitHub Actions [필수 검사](https://github.com/LaceyLuv/BookreaderM/actions/runs/48978360969) 및 [서명 빌드](https://github.com/LaceyLuv/BookreaderM/actions/runs/48978360719) PASS.
+[기기 테스트](https://github.com/LaceyLuv/BookreaderM/actions/runs/48978361020)는 API 26·36 PASS, API 34 첫 실행 31건 FAIL, 동일 소스 API 34 재실행 PASS. 첫 실패 원인 미확정.
+gh run download는 HTTP 403(exit 1)으로 GitHub 커넥터로 artifact 16618732488을 받아 ZIP·APK 해시, 0.8.3 인증서 일치, v2/v3 서명과 APK 감사 PASS를 확인했다.
+증거 경로는 /workspace/artifacts/BookreaderM/0.8.4/verification.json 이다. 실제 스마트폰 덮어쓰기 설치는 NOT_RUN. main 병합과 공개 릴리스는 하지 않았다.
+
+### 2026-12-12 읽기 설정창 안정화
+
+04a9b2c2 기반 로컬 변경. ReaderSettingsDialog.kt에서 본문 미리보기 높이를 144dp로 고정하고 현재 적용된 테마를 유지한다. EPUB 출판사 스타일 안내가 사라져 조절 위치가 바뀌는 문제도 수정했다. 펼치기 직전의 스크롤 끝을 기준으로 추가 항목을 측정한 다음 350ms 동안 화면의 70%만큼 이동한다. ReaderSettingsDialogTest.kt 및 scripts/required-tests.json에 3건을 등록했다.
+
+다음 명령은 exit 0이다. 로컬 증거는 /tmp/readerui/build.log 및 /tmp/readerui/*.txt에 있다.
+
+```sh
+./gradlew --offline --continue :androidApp:assembleDebug :androidApp:assembleDebugAndroidTest :androidApp:lintDebug :androidApp:testDebugUnitTest :shared:jvmTest :epubAndroid:testDebugUnitTest
+python3 scripts/check-test-results.py android-unit androidApp/build/test-results/testDebugUnitTest
+python3 scripts/check-test-results.py shared-jvm shared/build/test-results/jvmTest
+python3 scripts/check-test-results.py epub-unit epubAndroid/build/test-results/testDebugUnitTest
+git diff --check
+```
+
+기존 단위 95+124+19 PASS. 임시 Robolectric 4.16.1 환경에서 `./gradlew --offline -I /tmp/readerui/test.gradle :androidApp:testDebugUnitTest --tests "*ReaderSettingsDialogTest"`로 API 34 기본 화면 3건, API 34·36 폭 320dp 6건 PASS(exit 0). 증거는 /tmp/readerui/api34.xml 및 small.xml이다. 초기 SDK 다운로드 실패와 API 36 Java 버전 불일치(exit 1)는 로컬 SDK JAR 및 Java 21 테스트 런처로 해결했다. 임시 중간 프레임 검사는 최초 2건 FAIL(exit 1) 후 확장 레이아웃 측정을 기다리고 시계를 진행해 408→278→166px 이동을 확인했다. 프로젝트 의존성 변경 없음. 연결 기기 부재로 실제 기기 테스트 NOT_RUN. 기존 0.8.4 서명본에는 미포함이다.

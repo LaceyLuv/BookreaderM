@@ -14,7 +14,7 @@ import org.bookreader.mobile.repository.*
 enum class ArchiveReaderPhase { LOADING_PROGRESS, RESTORING, READY, REFLOWING, ERROR, CLOSED }
 data class ArchiveProgressState(val phase: ArchiveReaderPhase = ArchiveReaderPhase.LOADING_PROGRESS,
     val generation: Int = 0, val original: ContentLocator? = null, val accepted: ContentLocator? = null,
-    val writeFailed: Boolean = false, val flushFailed: Boolean = false) {
+    val stale: Boolean = false, val writeFailed: Boolean = false, val flushFailed: Boolean = false) {
     val saveError: Boolean get() = writeFailed || flushFailed
 }
 
@@ -148,7 +148,7 @@ class ArchiveProgressController(val book: Book, private val progress: ReaderProg
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { ProgressWriteResult.Error(ProgressErrorCode.DATABASE_UNAVAILABLE) }
         if (result == ProgressWriteResult.Committed) committed = anchor
-        mutableState.update { it.copy(writeFailed = result != ProgressWriteResult.Committed) }
+        mutableState.update { it.copy(writeFailed = result != ProgressWriteResult.Committed, stale = result == ProgressWriteResult.RejectedStale) }
         }
     }
 
@@ -166,7 +166,10 @@ class ArchiveProgressController(val book: Book, private val progress: ReaderProg
         if (state.value.phase == ArchiveReaderPhase.CLOSED) return@withLock
         closing = true
         load.cancel(); activation?.cancel(); settled?.cancel(); sampler?.cancel()
-        try { load.join(); activation?.join(); flush() }
+        try {
+            load.join(); activation?.join(); flush()
+            if (state.value.writeFailed && !state.value.stale) flush()
+        }
         finally { lifetime.cancel(); mutableState.update { it.copy(phase = ArchiveReaderPhase.CLOSED) } }
     }
 }

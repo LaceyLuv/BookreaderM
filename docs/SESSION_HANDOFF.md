@@ -1,3 +1,8 @@
+
+## 2026-12-14 · 0.8.5 후보 (코드 17)
+
+[변경 사항 및 실기기 점검 목록](READER_0_8_5.md)과 [검증 기록](WORKLOG.md)을 따른다. 아래 이전 버전의 설치 파일과 검증 결과는 해당 버전에만 적용된다.
+
 ## 2026-11-28 최신 — `0.8.3` (code 15) 열기·페이지 넘김 속도 4단계 전면 최적화 병합 및 서명 APK 검증 완료
 
 - **현재 상태**: 4단계 속도 구조 개편 [PR #17](https://github.com/LaceyLuv/BookreaderM/pull/17)(TXT 제로-리플로우·1:1 GPU 스와이프, `d29f2235`) → [PR #18](https://github.com/LaceyLuv/BookreaderM/pull/18)(TXT 즉시 열기·디스크 페이지 인덱스 캐시, `a7a8bc93`) → [PR #19](https://github.com/LaceyLuv/BookreaderM/pull/19)(EPUB `KnownLengthResource`/보호 XHTML 캐시·만화 ZIP 세션 재사용/프리페치, `65196ddf`) → [PR #20](https://github.com/LaceyLuv/BookreaderM/pull/20)(R8 최적화·리소스 축소·ART Baseline Profile·`0.8.3`/code 15, `fc4a72f0`)이 모두 `BookReader Mobile Checks` **236/236 PASS**(`46159914914`, `15269239260`, R8/Baseline Profile/unsigned 감사 포함) 및 `BookReader Mobile Device Tests` API 26·34·36 각각 **connected 87/87 + host 8/8 PASS**(`46159914886`, 1차 시도 3/3 PASS)로 `main`에 병합 완료됐다. Room 9 14개 테이블·`ReaderSettingsCodec` v1 유지, 열린 Issue·PR 0건.

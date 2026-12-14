@@ -32,7 +32,7 @@ fun EpubReaderScreen(controller: EpubReaderController, onClose: () -> Unit, onRe
     val chrome = controlsVisible || exploration
     var menu by remember(controller) { mutableStateOf(false) }
     val seek = remember(controller) { ReaderSeekPreview(controller::seek) }
-    var settings by remember(controller) { mutableStateOf(false) }
+    var settings by rememberSaveable(controller.book.id) { mutableStateOf(false) }
     var search by remember(controller) { mutableStateOf(false) }
     var bookmarks by remember(controller) { mutableStateOf(false) }
     var toc by remember(controller) { mutableStateOf(false) }

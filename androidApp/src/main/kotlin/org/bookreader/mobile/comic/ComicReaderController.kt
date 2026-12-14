@@ -260,6 +260,7 @@ class ComicReaderController(val book: Book, private val file: File, private val 
         settingsJob = scope.launch {
             try {
                 check(settingsAccess.save(expected, global, book) == ReaderSettingsWrite.SAVED)
+                if (closing) return@launch
                 val read = settingsAccess.load(this@ComicReaderController.book.id) as? ReaderSettingsRead.Ready ?: error("Settings unavailable")
                 val previous = state.value.settings
                 val next = read.value.effective
@@ -322,7 +323,7 @@ class ComicReaderController(val book: Book, private val file: File, private val 
     } }
     suspend fun close() = closeMutex.withLock {
         if (closing) return@withLock
-        closing = true; opening.cancel(); settingsJob?.cancel(); prefetchJob?.cancel()
+        closing = true; opening.cancel(); prefetchJob?.cancel()
         try { opening.join(); settingsJob?.join(); prefetchJob?.join(); progress.close() }
         finally { clearPrefetchCache(); decoder.getAndSet(null)?.close(); lifetime.cancel() }
     }

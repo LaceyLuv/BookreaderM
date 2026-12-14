@@ -98,7 +98,10 @@ internal fun ReadingBackupDialog(controller: BackupController) {
             },
         )
         is BackupScreen.Preview -> RestoreBackupPreview(screen.overview, screen.assets, controller::restore, controller::dismiss)
-        BackupScreen.Exported -> BackupNotice("백업을 저장했습니다", "선택한 위치에서 백업 파일을 찾을 수 있습니다.", "backup_exported", controller::dismiss)
+        is BackupScreen.Exported -> BackupNotice(
+            if (screen.summary.omitted.isEmpty()) "백업을 저장했습니다" else "일부 원본이 제외됐습니다",
+            screen.summary.message(), "backup_exported", controller::dismiss,
+        )
         is BackupScreen.Restored -> BackupNotice(
             "복원했습니다",
             buildRestoredMessage(screen.outcome),
@@ -272,7 +275,7 @@ private fun BackupNotice(title: String, message: String, tag: String, close: () 
     AlertDialog(
         onDismissRequest = close,
         title = { Text(title, Modifier.testTag(tag)) },
-        text = { Text(message, style = MaterialTheme.typography.bodyMedium) },
+        text = { Text(message, modifier = Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodyMedium) },
         confirmButton = { TextButton(onClick = close, modifier = Modifier.testTag("backup_close")) { Text("닫기") } },
     )
 }
@@ -285,8 +288,8 @@ private fun buildRestoredMessage(outcome: BackupAssetRestoreOutcome): String = b
         append("\n복원한 책 원본 ${outcome.promotedBooks}권 · 등록한 글꼴 ${outcome.installedFonts}개")
         if (outcome.skippedFonts > 0) append(" (글꼴 한도로 건너뜀 ${outcome.skippedFonts}개)")
     }
-    if (result.newBooks > outcome.promotedBooks) {
-        append("\n새로 복원한 책을 읽으려면 책 추가에서 같은 원본 파일을 선택해 주세요.")
+    if (outcome.newBooksWithoutFiles > 0) {
+        append("\n새 책 중 ${outcome.newBooksWithoutFiles}권은 기록만 복원했습니다. 책 추가에서 같은 원본 파일을 선택해 주세요.")
     }
 }
 

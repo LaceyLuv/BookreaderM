@@ -84,7 +84,11 @@ class ImportCoordinator(
     suspend fun cancelImport(jobId: String): Boolean = managedOperations.withLock {
         val job = dao.findJob(jobId) ?: return@withLock false
         if (!owns(job) || job.state !in setOf("NEW", "COPYING", "VALIDATING")) return@withLock false
-        fail(jobId, "CANCELLED", ImportErrorCode.INTERRUPTED)
+        // A user cancellation must be durable before the UI advances to the next file.
+        dao.updateJob(job.redacted().copy(state = "CANCELLED", failureCode = ImportErrorCode.INTERRUPTED.name, updatedAt = now()))
+        try { cleanTerminalJob(job) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { currentCoroutineContext().ensureActive() } // Recovery retries cleanup.
         true
     }
 

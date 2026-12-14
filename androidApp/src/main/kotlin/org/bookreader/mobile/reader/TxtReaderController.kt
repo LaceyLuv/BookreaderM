@@ -247,14 +247,15 @@ class TxtReaderController(
         if (closing || before.phase != TxtReaderPhase.READY || before.settingsSaving || before.settingsError) return
         mutableState.update { it.copy(settingsSaving = true) }
         settingsJob = scope.launch {
-            when (access.save(expected, global, preferences)) {
-                ReaderSettingsWrite.SAVED -> {
-                    loadSettings()
+            try {
+                when (access.save(expected, global, preferences)) {
+                    ReaderSettingsWrite.SAVED -> if (!closing) loadSettings()
+                    ReaderSettingsWrite.CONFLICT, ReaderSettingsWrite.ERROR ->
+                        mutableState.update { it.copy(settingsError = true) }
                 }
-                ReaderSettingsWrite.CONFLICT, ReaderSettingsWrite.ERROR ->
-                    mutableState.update { it.copy(settingsError = true) }
-            }
-            mutableState.update { it.copy(settingsSaving = false) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { mutableState.update { it.copy(settingsError = true) } }
+            finally { mutableState.update { it.copy(settingsSaving = false) } }
         }
     }
 
@@ -471,11 +472,16 @@ class TxtReaderController(
             annotations.close()
             settleJob?.cancel()
             sampler?.cancel()
-            listOfNotNull(openJob, restoringJob, settingsJob, seekJob).also { jobs -> jobs.forEach { it.cancel() } }
+            val saving = settingsJob.takeIf { state.value.settingsSaving }
+            listOfNotNull(openJob, restoringJob, settingsJob, seekJob).also { jobs ->
+                jobs.filterNot { it === saving }.forEach { it.cancel() }
+            }
         }
         try {
             pending.forEach { it.join() }
             flush()
+            if (state.value.failureDiagnostic?.stage == ReaderFailureStage.SAVE &&
+                state.value.failureDiagnostic?.resultCode != "REJECTED_STALE") flush()
         } finally {
             cache.close()
             lifetime.cancel()

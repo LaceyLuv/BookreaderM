@@ -71,6 +71,7 @@ class BackupAssetRestoreCoordinator(
         val promoted = promoteAssetsAndCleanup(committingJournal)
         BackupAssetRestoreOutcome(
             records = recordResult,
+            newBooksWithoutFiles = recordResult.newBooks - promoted.newBooks,
             promotedBooks = promoted.promotedBooks,
             installedFonts = promoted.installedFonts,
             skippedFonts = promoted.skippedFonts,
@@ -174,7 +175,7 @@ class BackupAssetRestoreCoordinator(
         }
     }
 
-    private data class PromotionTotals(val promotedBooks: Int, val installedFonts: Int, val skippedFonts: Int)
+    private data class PromotionTotals(val promotedBooks: Int, val newBooks: Int, val installedFonts: Int, val skippedFonts: Int)
 
     private suspend fun promoteAssetsAndCleanup(journal: BackupRestoreJournal): PromotionTotals {
         val request = currentCoroutineContext()
@@ -185,6 +186,7 @@ class BackupAssetRestoreCoordinator(
         }
         val plannedIdSet = journal.plannedBookIds.values.toSet()
         var promotedBooks = 0
+        var newBooks = 0
         var installedFonts = 0
         var skippedFonts = 0
 
@@ -236,6 +238,7 @@ class BackupAssetRestoreCoordinator(
                     }
                     if (updated > 0) {
                         promotedBooks++
+                        if (row.id in plannedIdSet) newBooks++
                         hook.reached(BackupCommitCheckpoint.AVAILABILITY_UPDATED, "book:${asset.sha256}")
                     }
                 }
@@ -244,7 +247,7 @@ class BackupAssetRestoreCoordinator(
         storage.deleteStagingSession(journal.sessionId)
         storage.clearJournal()
         hook.reached(BackupCommitCheckpoint.COMPLETED, journal.sessionId)
-        return PromotionTotals(promotedBooks, installedFonts, skippedFonts)
+        return PromotionTotals(promotedBooks, newBooks, installedFonts, skippedFonts)
     }
 
     private suspend fun cleanupQuietly(sessionId: String) {

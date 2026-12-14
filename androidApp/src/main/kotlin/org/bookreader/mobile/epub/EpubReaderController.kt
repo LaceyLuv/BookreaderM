@@ -322,6 +322,7 @@ class EpubReaderController(val book: Book, private val file: File, private val v
         settingsJob = scope.launch {
             try {
                 check(settingsAccess.save(expected, value, bookPreferences) == ReaderSettingsWrite.SAVED)
+                if (closing) return@launch
                 val read = settingsAccess.load(book.id) as? ReaderSettingsRead.Ready ?: error("Settings unavailable")
                 val previous = state.value.settings
                 val next = read.value.effective
@@ -388,7 +389,7 @@ class EpubReaderController(val book: Book, private val file: File, private val v
         closing = true
         annotations.close()
         seekJob?.cancel(); captureJob?.cancel(); restoreTimeout?.cancel()
-        openJob.cancel(); searchJob?.cancel(); settingsJob?.cancel()
+        openJob.cancel(); searchJob?.cancel()
         detachHost?.invoke(); detachHost = null; host = null
         try { openJob.join(); searchJob?.join(); settingsJob?.join(); progress.close() }
         finally { ownedPublication.getAndSet(null)?.close(); lifetime.cancel() }

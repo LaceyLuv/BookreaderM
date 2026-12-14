@@ -35,6 +35,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import org.bookreader.mobile.reader.readerDraftSaver
+import org.bookreader.mobile.reader.bookDraftSaver
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -261,9 +265,18 @@ internal fun ComicSettingsDialog(
 ) {
     val state = controller.state.collectAsStateWithLifecycle().value
     val loaded = controller.loadedSettings
-    var global by remember(loaded) { mutableStateOf(loaded?.global ?: ReaderSettings()) }
-    var book by remember(loaded) { mutableStateOf(loaded?.book ?: BookReaderPreferences()) }
+    var global by rememberSaveable(loaded?.bookId, stateSaver = readerDraftSaver) { mutableStateOf(loaded?.global ?: ReaderSettings()) }
+    var book by rememberSaveable(loaded?.bookId, stateSaver = bookDraftSaver) { mutableStateOf(loaded?.book ?: BookReaderPreferences()) }
 
+    var applying by rememberSaveable { mutableStateOf(false) }
+    val settingsScroll = rememberScrollState()
+    LaunchedEffect(applying, state.settingsSaving, state.settingsError) {
+        if (state.settingsError) settingsScroll.scrollTo(0)
+        if (applying && !state.settingsSaving) {
+            applying = false
+            if (!state.settingsError && loaded?.global == global && loaded.book == book) dismiss()
+        }
+    }
     val effectiveMode = book.readingMode ?: global.readingMode
     val effectiveDirection = book.comicDirection ?: global.comicDirection
     val effectiveFit = book.comicFit ?: global.comicFit
@@ -305,7 +318,7 @@ internal fun ComicSettingsDialog(
         )
 
         AlertDialog(
-            onDismissRequest = dismiss,
+            onDismissRequest = { if (!state.settingsSaving) dismiss() },
             shape = RoundedCornerShape(24.dp),
             tonalElevation = 0.dp,
             containerColor = colors.surface,
@@ -341,7 +354,7 @@ internal fun ComicSettingsDialog(
             text = {
                 // Single verticalScroll Column preserved for ComicReaderFlowTest performScrollTo() contract.
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    modifier = Modifier.verticalScroll(settingsScroll),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (state.settingsError) {
@@ -610,8 +623,8 @@ internal fun ComicSettingsDialog(
                 Button(
                     enabled = loaded != null && !state.settingsError && !state.settingsSaving,
                     onClick = {
+                        applying = true
                         controller.saveSettings(global, book)
-                        dismiss()
                     },
                     modifier = Modifier.testTag("comic_settings_apply"),
                     shape = RoundedCornerShape(12.dp),
@@ -620,11 +633,11 @@ internal fun ComicSettingsDialog(
                         contentColor = colors.onPrimary,
                     ),
                 ) {
-                    Text("적용", fontWeight = FontWeight.Bold)
+                    Text(if (state.settingsSaving) "저장 중…" else "적용", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = dismiss) {
+                TextButton(onClick = dismiss, enabled = !state.settingsSaving) {
                     Text("닫기", color = colors.onSurfaceVariant)
                 }
             },

@@ -639,10 +639,8 @@ class AppViewModel(
                     mutableState.update { it.copy(notice = "책을 변경하는 중입니다. 작업이 끝나면 다시 열어 주세요.") }
                     return@withLock
                 }
-                readerObserver?.cancel()
-                state.value.reader?.close()
-                state.value.epubReader?.close(); state.value.comicReader?.close()
-                mutableState.update { it.copy(reader = null, epubReader = null, comicReader = null, notice = null) }
+                val warning = finishReader()
+                mutableState.update { it.copy(reader = null, epubReader = null, comicReader = null, notice = warning) }
                 if (book.format == org.bookreader.mobile.model.BookFormat.COMIC) {
                     val comic = requireNotNull(comicFactory)(book, viewModelScope)
                     mutableState.update { it.copy(comicReader = comic, selectedBook = null) }
@@ -675,11 +673,35 @@ class AppViewModel(
             }
         }
     }
+    // Inspect the final acknowledgement before discarding the reader on exit or book switch.
+    private suspend fun finishReader(): String? {
+        readerObserver?.cancel()
+        val current = state.value
+        val settingsPending = current.reader?.state?.value?.settingsSaving == true ||
+            current.epubReader?.state?.value?.settingsSaving == true ||
+            current.comicReader?.state?.value?.settingsSaving == true
+        current.reader?.close()
+        current.epubReader?.close()
+        current.comicReader?.close()
+        val txt = current.reader?.state?.value
+        val archive = current.epubReader?.progress?.state?.value ?: current.comicReader?.progress?.state?.value
+        val positionFailed = (txt?.saveError == true && txt.failureDiagnostic?.resultCode != "REJECTED_STALE") ||
+            archive?.flushFailed == true || (archive?.writeFailed == true && !archive.stale)
+        val settingsFailed = settingsPending && (txt?.settingsError == true ||
+            current.epubReader?.state?.value?.settingsError == true ||
+            current.comicReader?.state?.value?.settingsError == true)
+        return when {
+            positionFailed && settingsFailed -> "마지막 독서 위치와 읽기 설정을 저장하지 못했습니다."
+            positionFailed -> "마지막 독서 위치를 저장하지 못했습니다. 이전 저장 위치에서 다시 열릴 수 있습니다."
+            settingsFailed -> "읽기 설정 저장을 확인하지 못했습니다. 책을 다시 열어 설정을 확인해 주세요."
+            else -> null
+        }
+    }
+
     fun leaveReader() { viewModelScope.launch { closeReader() } }
     private suspend fun closeReader() {
         readerMutex.withLock {
-            readerObserver?.cancel()
-            try { state.value.reader?.close(); state.value.epubReader?.close(); state.value.comicReader?.close() }
+            try { finishReader()?.let { warning -> mutableState.update { it.copy(notice = warning) } } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { mutableState.update { it.copy(notice = "독서를 종료하는 동안 오류가 발생했습니다. 마지막 저장된 독서 기록은 유지됩니다.") } }
             finally { mutableState.update { it.copy(reader = null, epubReader = null, comicReader = null) } }

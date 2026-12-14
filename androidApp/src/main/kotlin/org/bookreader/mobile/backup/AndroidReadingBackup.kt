@@ -49,8 +49,10 @@ class AndroidReadingBackup(
     }
 
     internal sealed interface ExportPlan {
-        data class V1(val encoded: ReadingBackupFile.EncodedReadingBackup) : ExportPlan
-        data class V2(val bundle: BackupBundleV2, val files: List<Pair<BackupAssetEntry, File>>) : ExportPlan
+        val summary: ExportSummary
+        data class V1(val encoded: ReadingBackupFile.EncodedReadingBackup, override val summary: ExportSummary) : ExportPlan
+        data class V2(val bundle: BackupBundleV2, val files: List<Pair<BackupAssetEntry, File>>,
+            override val summary: ExportSummary) : ExportPlan
     }
 
     internal class PreparedBackupBundle(
@@ -65,18 +67,27 @@ class AndroidReadingBackup(
             val request = coroutineContext
             if (!options.includesAssets) {
                 val snapshot = repository.snapshot()
-                return@withContext ExportPlan.V1(ReadingBackupFile.encode(snapshot, request::ensureActive))
+                return@withContext ExportPlan.V1(ReadingBackupFile.encode(snapshot, request::ensureActive), ExportSummary(snapshot.books.size))
             }
             val (snapshot, readyBooks) = repository.snapshotForAssetExport()
+            val omitted = mutableListOf<String>()
             val entries = ArrayList<BackupAssetEntry>()
             val files = ArrayList<Pair<BackupAssetEntry, File>>()
             if (options.includeBooks) {
                 val readyByKey = readyBooks.associateBy { BackupAssetRules.bookKey(it.sha256, it.byteSize) }
                 for (book in snapshot.books) {
                     request.ensureActive()
-                    val row = readyByKey[BackupAssetRules.bookKey(book.sha256, book.byteSize)] ?: continue
-                    val file = storage.managedBookFile(row.managedRelativePath)
-                    if (!file.isFile || file.length() != book.byteSize) continue
+                    val row = readyByKey[BackupAssetRules.bookKey(book.sha256, book.byteSize)]
+                    val file = row?.let { storage.managedBookFile(it.managedRelativePath) }
+                    if (file == null || !file.isFile || file.length() != book.byteSize) {
+                        val reason = when {
+                            file == null -> "서재에서 열 수 없는 책"
+                            !file.isFile -> "내부 파일 없음"
+                            else -> "파일 크기 불일치"
+                        }
+                        omitted += "${book.title.take(80)} · $reason"
+                        continue
+                    }
                     val entry = BackupAssetEntry(
                         kind = BackupAssetKind.BOOK,
                         path = BackupAssetRules.canonicalPath(BackupAssetKind.BOOK, book.sha256),
@@ -106,7 +117,9 @@ class AndroidReadingBackup(
             }
             val bundle = BackupBundleV2(snapshot, entries)
             BackupAssetRules.validateBundle(bundle)
-            ExportPlan.V2(bundle, files)
+            val overview = BackupAssetRules.overview(bundle)
+            ExportPlan.V2(bundle, files, ExportSummary(snapshot.books.size,
+                overview.bookFiles.takeIf { options.includeBooks }, overview.fontFiles, omitted))
         }
 
     internal suspend fun writeExport(uri: Uri, plan: ExportPlan) {

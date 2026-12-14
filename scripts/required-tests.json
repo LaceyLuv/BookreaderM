@@ -1,6 +1,22 @@
 {
   "android-unit": [
     [
+      "org.bookreader.mobile.reader.TxtReaderControllerTest",
+      "applyingThenClosingPersistsSlowWrite"
+    ],
+    [
+      "org.bookreader.mobile.reader.TxtReaderControllerTest",
+      "finalSaveFailureVisibleFromLibrary"
+    ],
+    [
+      "org.bookreader.mobile.reader.ArchiveProgressControllerTest",
+      "finalWriteRetriesDatabaseFailureButNotStaleSession"
+    ],
+    [
+      "org.bookreader.mobile.backup.ReadingBackupFileTest",
+      "exportDistinguishesOmittedOriginalsFromRecordsOnly"
+    ],
+    [
       "org.bookreader.mobile.reader.ArchiveProgressControllerTest",
       "errorRemainsAfterDelayedActivation"
     ],
@@ -382,6 +398,10 @@
     ]
   ],
   "shared-jvm": [
+    [
+      "org.bookreader.mobile.backup.BackupAssetCoordinatorTest",
+      "existingFileRecoveryDoesNotMaskNewRecordWithoutFile"
+    ],
     [
       "org.bookreader.mobile.importing.ImportCoordinatorTest",
       "deletedBookLeavesNoSourceMetadata"
@@ -880,6 +900,22 @@
     ]
   ],
   "android-device": [
+    [
+      "org.bookreader.mobile.reader.ReaderSettingsDialogTest",
+      "draftSurvivesRecreationAndFailedSaveUntilAcknowledged"
+    ],
+    [
+      "org.bookreader.mobile.reader.ReaderSettingsDialogTest",
+      "txtControlsStayInPlace"
+    ],
+    [
+      "org.bookreader.mobile.reader.ReaderSettingsDialogTest",
+      "epubControlsStayInPlace"
+    ],
+    [
+      "org.bookreader.mobile.reader.ReaderSettingsDialogTest",
+      "expandingRevealsFirstSectionWithoutManualScrolling"
+    ],
     [
       "org.bookreader.mobile.database.AndroidDatabaseOwnerTest",
       "concurrentBorrowersAndClosedLibraryLeasesPreserveFirstReaderAndSave"

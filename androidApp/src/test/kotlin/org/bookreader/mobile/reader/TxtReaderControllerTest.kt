@@ -31,6 +31,14 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
+import org.bookreader.mobile.ui.*
+import org.bookreader.mobile.settings.*
+import org.bookreader.mobile.database.ReaderSettingsRows
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.resetMain
+import androidx.lifecycle.ViewModelStore
+
+@OptIn(ExperimentalCoroutinesApi::class)
 class TxtReaderControllerTest {
     @get:Rule val temporary = TemporaryFolder()
 
@@ -563,6 +571,58 @@ class TxtReaderControllerTest {
             assertEquals(120L, offset(access.events.single()))
             assertEquals(1L, access.events.single().session.sessionEpoch)
         } finally { reader.close() }
+    }
+
+    @Test fun applyingThenClosingPersistsSlowWrite() = runBlocking {
+        val data = fixture()
+        val entered = CompletableDeferred<Unit>()
+        var saved = false
+        val access = object : ReaderSettingsAccess {
+            override suspend fun load(bookId: String) = ReaderSettingsRead.Ready(
+                LoadedReaderSettings(bookId, ReaderSettings(), BookReaderPreferences(), ReaderSettingsRows(null, null)))
+            override suspend fun save(expected: LoadedReaderSettings, global: ReaderSettings, book: BookReaderPreferences): ReaderSettingsWrite {
+                entered.complete(Unit)
+                delay(250)
+                saved = true
+                return ReaderSettingsWrite.SAVED
+            }
+        }
+        val reader = TxtReaderController(data.second, data.first, temporary.newFolder(), MemoryProgress(), this, access)
+        try {
+            reader.restored(await(reader, TxtReaderPhase.RESTORING).restoreGeneration)
+            await(reader, TxtReaderPhase.READY)
+            reader.saveSettings(ReaderSettings(fontSizeSp = 24f), BookReaderPreferences())
+            withTimeout(2000) { entered.await() }
+            reader.close()
+            assertTrue("setting was not saved after Apply then Close", saved)
+        } finally { reader.close() }
+    }
+
+    @Test fun finalSaveFailureVisibleFromLibrary() = runBlocking {
+        val data = fixture()
+        val memory = MemoryProgress(saveResult = ProgressWriteResult.Error(ProgressErrorCode.DATABASE_UNAVAILABLE))
+        val store = ViewModelStore()
+        val main = coroutineContext[kotlin.coroutines.ContinuationInterceptor] as kotlinx.coroutines.CoroutineDispatcher
+        Dispatchers.setMain(main)
+        try {
+            val model = AppViewModel(LibrarySessionFactory { LibrarySession(object : BookRepository {
+                override suspend fun loadBooks() = LibraryState.Content(listOf(data.second))
+            }) {} }, object : ThemeStore {
+                override fun read() = Result.success(ThemeMode.SYSTEM)
+                override fun write(mode: ThemeMode) = Result.success(Unit)
+            }, main, readerFactory = { b, scope -> TxtReaderController(b, data.first, temporary.newFolder(), memory, scope) })
+            store.put("model", model)
+            model.openBook(data.second)
+            val reader = withTimeout(4_000) { model.state.first { it.reader != null }.reader!! }
+            reader.restored(await(reader, TxtReaderPhase.RESTORING).restoreGeneration)
+            await(reader, TxtReaderPhase.READY)
+            reader.visibleAnchor(42, true)
+            model.leaveReader()
+            val returned = withTimeout(4_000) { model.state.first { it.reader == null } }
+            assertTrue(memory.events.isNotEmpty())
+            assertTrue(reader.state.value.saveError)
+            assertNotNull("library did not report failed final save", returned.notice)
+        } finally { store.clear(); Dispatchers.resetMain() }
     }
 
     private suspend fun await(controller: TxtReaderController, phase: TxtReaderPhase): TxtReaderState =

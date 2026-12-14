@@ -59,6 +59,7 @@ data class BackupAssetRestoreOutcome(
     val promotedBooks: Int,
     val installedFonts: Int,
     val skippedFonts: Int,
+    val newBooksWithoutFiles: Int = records.newBooks,
 )
 
 data class BackupRecoverySummary(

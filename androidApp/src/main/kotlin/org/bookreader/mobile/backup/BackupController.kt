@@ -11,6 +11,20 @@ import kotlinx.coroutines.launch
 
 internal enum class BackupWork { PREPARE, WRITE, VERIFY, RESTORE, RESUME }
 
+internal data class ExportSummary(
+    val books: Int, val originals: Int? = null, val fonts: Int = 0, val omitted: List<String> = emptyList(),
+) {
+    fun message() = buildString {
+        append("독서 기록 ${books}권")
+        if (originals == null) append(" · 책 원본 제외") else append(" · 책 원본 ${originals}권")
+        if (fonts > 0) append(" · 글꼴 ${fonts}개")
+        if (omitted.isNotEmpty()) {
+            append("\n\n원본이 빠진 책 ${omitted.size}권은 기록만 저장했습니다. 원본을 다시 추가한 뒤 백업해 주세요.")
+            omitted.forEach { append("\n• $it") }
+        }
+    }
+}
+
 internal sealed interface BackupScreen {
     data class Menu(val hasPendingRestore: Boolean = false) : BackupScreen
     data class Working(val work: BackupWork) : BackupScreen
@@ -18,7 +32,7 @@ internal sealed interface BackupScreen {
     data object ChoosingDestination : BackupScreen
     data object ChoosingSource : BackupScreen
     data class Preview(val overview: BackupOverview, val assets: BackupAssetOverview) : BackupScreen
-    data object Exported : BackupScreen
+    data class Exported(val summary: ExportSummary) : BackupScreen
     data class Restored(val outcome: BackupAssetRestoreOutcome) : BackupScreen
     data class Resumed(val summary: BackupRecoverySummary) : BackupScreen
     data class Failed(val problem: BackupProblem, val hasPendingRestore: Boolean = false) : BackupScreen
@@ -86,7 +100,7 @@ internal class BackupController(
         }
         start(BackupWork.WRITE) {
             backup.writeExport(uri, content)
-            BackupScreen.Exported
+            BackupScreen.Exported(content.summary)
         }
     }
 

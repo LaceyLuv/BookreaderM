@@ -90,6 +90,27 @@ class ArchiveProgressControllerTest {
         } finally { controller.close() }
     }
 
+    @Test fun finalWriteRetriesDatabaseFailureButNotStaleSession() = runTest {
+        for (stale in listOf(false, true)) {
+            var attempts = 0
+            val access = object : ReaderProgressAccess by Memory() {
+                override suspend fun save(event: ProgressWriteEvent): ProgressWriteResult {
+                    attempts++
+                    if (stale) return ProgressWriteResult.RejectedStale
+                    if (attempts == 1) return ProgressWriteResult.Error(ProgressErrorCode.DATABASE_UNAVAILABLE)
+                    return ProgressWriteResult.Committed
+                }
+            }
+            val controller = ArchiveProgressController(book(), access, this)
+            runCurrent(); controller.restored(0); runCurrent()
+            controller.userAnchor(0, epub("one.xhtml"), 10.0)
+            controller.close()
+            assertEquals(if (stale) 1 else 2, attempts)
+            assertEquals(stale, controller.state.value.stale)
+            assertEquals(stale, controller.state.value.saveError)
+        }
+    }
+
     @Test fun failedOrUnsupportedReadCannotActivateOrWriteDefaults() = runTest {
         for (read in listOf(ProgressReadResult.Error(ProgressErrorCode.DATABASE_UNAVAILABLE),
             ProgressReadResult.Found(ReadingProgress("book", TxtLocator("revision", TxtLocatorPayload(25)), 10.0, 1, 1, 1)))) {

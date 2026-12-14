@@ -1,3 +1,8 @@
+
+## 2026-12-14 · 0.8.5 후보 (코드 17)
+
+[변경 사항 및 실기기 점검 목록](READER_0_8_5.md)과 [검증 기록](WORKLOG.md)을 따른다. 아래 이전 버전의 설치 파일과 검증 결과는 해당 버전에만 적용된다.
+
 ## 2026-11-28 서명된 설치용 APK — 0.8.3 (versionCode 15, Room 9)
 
 `main` 검증 소스 `fc4a72f06562601d77562fdfca2a49c446fbc917`(4단계 열기·페이지 넘김 속도 전면 최적화: [PR #17](https://github.com/LaceyLuv/BookreaderM/pull/17) TXT 제로-리플로우 페이지 엔진/1:1 GPU 스와이프 · [PR #18](https://github.com/LaceyLuv/BookreaderM/pull/18) TXT 즉시 열기/디스크 페이지 인덱스 캐시 · [PR #19](https://github.com/LaceyLuv/BookreaderM/pull/19) EPUB `KnownLengthResource`/보호 XHTML 디스크 캐시/만화 ZIP 세션 재사용·인접 페이지 프리페치 · [PR #20](https://github.com/LaceyLuv/BookreaderM/pull/20) R8 전체 최적화·리소스 축소·ART Baseline Profile, Room 9 14개 테이블·`ReaderSettingsCodec` v1 유지)에서

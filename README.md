@@ -1,5 +1,8 @@
 # BookreaderM
 
+**0.8.5 후보 (versionCode 17)** · [설정·저장·백업 변경 사항과 검증 목록](docs/READER_0_8_5.md)
+
+
 Android에서 오프라인으로 읽는 TXT·EPUB·만화 리더입니다. Android 8.0(API26) 이상을 지원합니다.
 책은 앱 안에 복사해 보관하며 원본 파일을 변경하지 않습니다. 앱을 새로 시작하면 서재가 열립니다.
 
@@ -30,7 +33,7 @@ EPUB에서는 본문을 길게 누른 뒤 선택 메뉴의 **형광펜 · 메모
 현재 `main` 최신 버전은 TXT·EPUB·만화 열기 및 페이지 넘김 4단계 속도 최적화(R8·ART Baseline Profile 포함), 글자 굵기 100~900 세밀 조절, 집중 모드, 페이지 좌우 스와이프 및 독서 기록/선택 원본 백업을 포함한 **0.8.3(versionCode 15, Room 9)**입니다.
 [최신 검증 결과](docs/SESSION_HANDOFF.md).
 TXT 목차·읽기 도구·빠른 설정·TXT/EPUB 형광펜·메모의 화면과 검증 결과는 [0.7.0 보고서](docs/READER_0_7.md)에 있습니다.
-최신 서명된 설치용 APK(`BookreaderM-0.8.3-code15-signed.apk`, `0.8.0`·`0.8.1`·`0.8.2`와 동일 서명키로 덮어쓰기 업데이트 가능)의 체크섬·인증서·다운로드 안내와 이전 이력은 [설치 APK 안내](docs/INSTALLABLE_APK.md)에 있습니다.
+0.8.3 설치용 APK(`BookreaderM-0.8.3-code15-signed.apk`, `0.8.0`·`0.8.1`·`0.8.2`와 동일 서명키로 덮어쓰기 업데이트 가능)의 체크섬·인증서·다운로드 안내와 이전 이력은 [설치 APK 안내](docs/INSTALLABLE_APK.md)에 있습니다.
 
 [설치 APK 안내](docs/INSTALLABLE_APK.md)와 [다운로드 운영 방안](docs/APK_DISTRIBUTION.md)을 확인하세요.
 GitHub 릴리스 첨부와 공개 배포는 아직 완료되지 않았습니다. unsigned APK/AAB는 직접 설치용이 아닙니다.

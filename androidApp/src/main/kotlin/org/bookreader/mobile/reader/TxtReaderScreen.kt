@@ -84,7 +84,7 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
             (bodyViewport.height - 24.dp.roundToPx()).coerceAtLeast(0))
     })
     val scrollMode = settings.readingMode == TxtReadingMode.SCROLL
-    var showSettings by remember(controller) { mutableStateOf(false) }
+    var showSettings by rememberSaveable(controller.book.id) { mutableStateOf(false) }
     var showMenu by remember(controller) { mutableStateOf(false) }
     var requestedScroll by remember(controller, state.restoreGeneration) { mutableStateOf(false) }
     val pageTurnBridge = remember(controller) { TxtPageTurnBridge() }

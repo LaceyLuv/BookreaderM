@@ -1,5 +1,10 @@
 # 출시 후보 감사 — 진행 중, 2026-10-17
 
+## 2026-12-14 · 0.8.5 후보 (코드 17)
+
+[변경 사항 및 실기기 점검 목록](READER_0_8_5.md)과 [검증 기록](WORKLOG.md)을 따른다. 아래 이전 버전의 설치 파일과 검증 결과는 해당 버전에만 적용된다.
+
+
 ## 2026-11-28 최신 — `0.8.3` (code 15, Room 9) 4단계 열기·넘김 속도 최적화·R8·ART Baseline Profile 서명 Release APK 감사 완료 (공개 출시 판정: BLOCKED 유지)
 
 - `main` 통합 소스 `fc4a72f06562601d77562fdfca2a49c446fbc917`([PR #17](https://github.com/LaceyLuv/BookreaderM/pull/17)·[PR #18](https://github.com/LaceyLuv/BookreaderM/pull/18)·[PR #19](https://github.com/LaceyLuv/BookreaderM/pull/19)·[PR #20](https://github.com/LaceyLuv/BookreaderM/pull/20), `0.8.3`/versionCode 15/Room 9 14개 테이블 유지)에서

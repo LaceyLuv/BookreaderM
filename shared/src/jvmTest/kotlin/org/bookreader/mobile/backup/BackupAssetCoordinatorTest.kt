@@ -144,6 +144,26 @@ class BackupAssetCoordinatorTest {
     }
 
     @Test
+    fun existingFileRecoveryDoesNotMaskNewRecordWithoutFile() = fixture { _, source, target, storage ->
+        val bytes = "existing original".toByteArray()
+        val hash = sha256(bytes)
+        seedTxt(source, "source-existing", hash, bytes.size.toLong(), 2L)
+        val existing = seedTxt(target, "target-existing", hash, bytes.size.toLong(), 2L)
+        target.bookDao().markAvailability(existing.id, requireNotNull(existing.currentRevision), "MISSING", 210L)
+        seedTxt(source, "source-new", sha256("new book".toByteArray()), 8L, 2L)
+        val session = UUID.randomUUID().toString()
+        val assets = storage.stageAll(session, listOf(Triple(BackupAssetKind.BOOK, "TXT", bytes)))
+        val backup = backupService(target)
+        val coordinator = BackupAssetRestoreCoordinator(target, storage, backup, { UUID.randomUUID().toString() }, { 300L })
+        val result = coordinator.commit(backup.preview(backupService(source).snapshot()),
+            BackupRestoreMode.ADD_MISSING_RECORDS, session, assets)
+        assertEquals(1, result.records.newBooks)
+        assertEquals(1, result.promotedBooks)
+        assertEquals(1, result.newBooksWithoutFiles)
+        assertEquals("READY", target.bookDao().findBook(existing.id)?.availability)
+    }
+
+    @Test
     fun crashCheckpointsAcrossPlanningCommitAndPromotionResumeIdempotently() = fixture { _, source, target, storage ->
         val bytes1 = "First resumable book payload\n".repeat(4).toByteArray()
         val bytes2 = "Second resumable book payload\n".repeat(4).toByteArray()

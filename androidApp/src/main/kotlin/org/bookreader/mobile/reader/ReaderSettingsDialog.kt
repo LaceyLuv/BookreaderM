@@ -1,7 +1,9 @@
 package org.bookreader.mobile.reader
 
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -29,10 +32,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import org.bookreader.mobile.settings.ReaderSettingsCodec
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -46,12 +54,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.flow.first
 import org.bookreader.mobile.settings.BookReaderPreferences
 import org.bookreader.mobile.settings.ReaderFont
 import org.bookreader.mobile.settings.ReaderSettings
 import org.bookreader.mobile.settings.ReaderTheme
 import org.bookreader.mobile.settings.TxtReadingMode
 import kotlin.math.roundToInt
+
+internal val readerDraftSaver = Saver<ReaderSettings, String>(
+    save = { ReaderSettingsCodec.write(it) },
+    restore = { ReaderSettingsCodec.readGlobal(ReaderSettingsCodec.VERSION, it) },
+)
+internal val bookDraftSaver = Saver<BookReaderPreferences, String>(
+    save = { ReaderSettingsCodec.write(it) },
+    restore = { ReaderSettingsCodec.readBook(ReaderSettingsCodec.VERSION, it) },
+)
 
 @Composable
 fun ReaderSettingsDialog(
@@ -75,10 +93,28 @@ fun ReaderSettingsDialog(
     onDismiss: () -> Unit,
 ) {
     val loaded = state.settingsLoaded
-    var global by remember(loaded) { mutableStateOf(loaded?.global ?: ReaderSettings()) }
-    var preferences by remember(loaded) { mutableStateOf(loaded?.book ?: BookReaderPreferences()) }
+    var global by rememberSaveable(loaded?.bookId, stateSaver = readerDraftSaver) { mutableStateOf(loaded?.global ?: ReaderSettings()) }
+    var preferences by rememberSaveable(loaded?.bookId, stateSaver = bookDraftSaver) { mutableStateOf(loaded?.book ?: BookReaderPreferences()) }
     var fontBusy by remember { mutableStateOf(false) }
-    var advanced by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    var applying by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(applying, state.settingsSaving, state.settingsError) {
+        if (state.settingsError) scroll.scrollTo(0)
+        if (applying && !state.settingsSaving) {
+            applying = false
+            if (!state.settingsError && loaded?.global == global && loaded.book == preferences) onDismiss()
+        }
+    }
+    var advanced by rememberSaveable { mutableStateOf(false) }
+    var collapsedEnd by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(collapsedEnd) {
+        val previousEnd = collapsedEnd ?: return@LaunchedEffect
+        // Wait for the new sections to be measured. Leave the disclosure in view
+        // and let a drag interrupt the animation without restarting it.
+        val end = snapshotFlow { scroll.maxValue }.first { it > previousEnd }
+        val reveal = (scroll.viewportSize * .7f).roundToInt()
+        scroll.animateScrollTo(minOf(end, previousEnd + reveal), tween(350))
+    }
 
     val fontSizeLabel = if (epubMode) {
         "${(global.fontSizeSp / 18f * 100).roundToInt()}%"
@@ -98,7 +134,7 @@ fun ReaderSettingsDialog(
         global.letterSpacingEm
     }
 
-    ReaderControlTheme(darkTheme = global.theme.isDarkBackground()) {
+    ReaderControlTheme(darkTheme = state.settings.theme.isDarkBackground()) {
         val chipColors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -114,7 +150,7 @@ fun ReaderSettingsDialog(
         )
 
         AlertDialog(
-            onDismissRequest = onDismiss,
+            onDismissRequest = { if (!state.settingsSaving) onDismiss() },
             shape = RoundedCornerShape(24.dp),
             containerColor = MaterialTheme.colorScheme.surface,
             titleContentColor = MaterialTheme.colorScheme.onSurface,
@@ -162,7 +198,7 @@ fun ReaderSettingsDialog(
             text = {
                 Column(
                     modifier = Modifier
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(scroll)
                         .testTag("reader_settings_dialog"),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -205,21 +241,25 @@ fun ReaderSettingsDialog(
                             HorizontalDivider(
                                 color = global.theme.inkColor().copy(alpha = 0.12f),
                             )
-                            Text(
-                                text = "책 속으로, 한 걸음 더.\n편안한 속도로 읽어 보세요.",
+                            // Draft typography must never move the controls below the sample.
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(
-                                        horizontal = global.marginDp.coerceIn(12, 32).dp,
-                                        vertical = 14.dp,
-                                    )
-                                    .testTag("reader_settings_preview"),
-                                fontSize = global.fontSizeSp.sp,
-                                lineHeight = (global.fontSizeSp * global.lineHeight).sp,
-                                letterSpacing = effectiveLetterSpacing.em,
-                                fontFamily = global.composeFamily(),
-                                fontWeight = FontWeight(global.effectiveFontWeight),
-                            )
+                                    .height(144.dp)
+                                    .testTag("reader_settings_preview")
+                                    .padding(horizontal = global.marginDp.coerceIn(12, 32).dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Text(
+                                    text = "책 속으로, 한 걸음 더.\n편안한 속도로 읽어 보세요.",
+                                    fontSize = global.fontSizeSp.sp,
+                                    lineHeight = (global.fontSizeSp * global.lineHeight).sp,
+                                    letterSpacing = effectiveLetterSpacing.em,
+                                    fontFamily = global.composeFamily(),
+                                    fontWeight = FontWeight(global.effectiveFontWeight),
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
 
@@ -362,13 +402,36 @@ fun ReaderSettingsDialog(
                             Text("내 글꼴 사용 중 · 추가 설정에서 관리", style = MaterialTheme.typography.bodySmall)
                         }
                         ReaderFontWeightSettings(global, epubMode) { global = it }
-                        if (epubMode) Text(
-                            if (global.epubPublisherStyles) {
-                                "출판사 스타일 사용 중 · 글꼴·굵기·행간을 바꾸면 내 설정을 적용합니다."
-                            } else "내 글자 설정 사용 중",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                        if (epubMode) {
+                            Text(
+                                if (global.epubPublisherStyles) "출판사 스타일 사용 중" else "내 글자 설정 사용 중",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Text(
+                                "글꼴·굵기·행간을 바꾸면 내 설정을 적용합니다.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
 
+                        // Keep a sample beside the controls even when the main preview is off-screen.
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().height(84.dp).testTag("reader_inline_preview"),
+                            shape = RoundedCornerShape(12.dp),
+                            color = global.theme.paperColor(),
+                            contentColor = global.theme.inkColor(),
+                        ) {
+                            Box(Modifier.padding(horizontal = global.marginDp.dp), contentAlignment = Alignment.CenterStart) {
+                                Text(
+                                    "아침 햇살이\n책장에 머문다.",
+                                    fontSize = global.fontSizeSp.sp,
+                                    lineHeight = (global.fontSizeSp * global.lineHeight).sp,
+                                    letterSpacing = effectiveLetterSpacing.em,
+                                    fontFamily = global.composeFamily(),
+                                    fontWeight = FontWeight(global.effectiveFontWeight),
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                         SettingsControlGroup {
                             SettingStepper(
                                 label = if (epubMode) "글자 배율" else "글자 크기",
@@ -476,7 +539,10 @@ fun ReaderSettingsDialog(
                         }
                     }
                     TextButton(
-                        onClick = { advanced = !advanced },
+                        onClick = {
+                            collapsedEnd = if (advanced) null else scroll.maxValue
+                            advanced = !advanced
+                        },
                         enabled = !fontBusy,
                         modifier = Modifier.fillMaxWidth().testTag("reader_settings_advanced"),
                     ) {
@@ -621,15 +687,15 @@ fun ReaderSettingsDialog(
                     modifier = Modifier.testTag("reader_settings_apply"),
                     shape = RoundedCornerShape(12.dp),
                     onClick = {
+                        applying = true
                         onSave(global, preferences)
-                        onDismiss()
                     },
                 ) {
-                    Text("적용", fontWeight = FontWeight.SemiBold)
+                    Text(if (state.settingsSaving) "저장 중…" else "적용", fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = onDismiss, modifier = Modifier.testTag("reader_settings_close")) {
+                TextButton(onClick = onDismiss, enabled = !state.settingsSaving, modifier = Modifier.testTag("reader_settings_close")) {
                     Text("취소")
                 }
             },

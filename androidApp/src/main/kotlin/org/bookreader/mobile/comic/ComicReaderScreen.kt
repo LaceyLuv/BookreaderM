@@ -43,7 +43,7 @@ fun ComicReaderScreen(controller: ComicReaderController, onClose: () -> Unit, on
     val progress = controller.progress.state.collectAsStateWithLifecycle().value
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
-    var settings by remember { mutableStateOf(false) }
+    var settings by rememberSaveable(controller.book.id) { mutableStateOf(false) }
     var bookmarks by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var zoomRequest by remember(controller) { mutableIntStateOf(0) }
