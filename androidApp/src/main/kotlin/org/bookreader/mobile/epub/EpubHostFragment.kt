@@ -89,6 +89,9 @@ class EpubHostFragment : Fragment() {
         }
     }
 
+    private fun activeSettingsGesture(): ReaderSettingsGesture =
+        controller?.state?.value?.settings?.settingsGesture ?: settingsGesture
+
     private fun readyForGesture() = !touchExploration && !selecting && isResumed &&
         controller?.progress?.state?.value?.phase == ArchiveReaderPhase.READY
 
@@ -110,6 +113,7 @@ class EpubHostFragment : Fragment() {
     }
 
     private fun observeTouch(root: View, event: MotionEvent) {
+        val activeGesture = activeSettingsGesture()
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 hold?.cancel()
@@ -117,7 +121,7 @@ class EpubHostFragment : Fragment() {
                 held = false
                 downX = event.x
                 downY = event.y
-                if (settingsGesture == ReaderSettingsGesture.DOUBLE_TAP && singleTap?.isActive == true) {
+                if (activeGesture == ReaderSettingsGesture.DOUBLE_TAP && singleTap?.isActive == true) {
                     val slop = ViewConfiguration.get(root.context).scaledDoubleTapSlop
                     val dx = event.x - tapDownX
                     val dy = event.y - tapDownY
@@ -126,7 +130,7 @@ class EpubHostFragment : Fragment() {
                         pendingSingleTapAction?.let(::scheduleSingleTap)
                     }
                 }
-                if (settingsGesture != ReaderSettingsGesture.LONG_PRESS || !readyForGesture()) return
+                if (activeGesture != ReaderSettingsGesture.LONG_PRESS || !readyForGesture()) return
                 val origin = IntArray(2)
                 root.getLocationOnScreen(origin)
                 val x = origin[0] + downX
@@ -166,7 +170,7 @@ class EpubHostFragment : Fragment() {
                         })()
                     """.trimIndent()) { margin ->
                         if (margin == "true" && hold === pending && readyForGesture() &&
-                            page.isAttachedToWindow && settingsGesture == ReaderSettingsGesture.LONG_PRESS) {
+                            page.isAttachedToWindow && activeSettingsGesture() == ReaderSettingsGesture.LONG_PRESS) {
                             held = true
                             onSettingsGesture()
                         }
@@ -211,7 +215,7 @@ class EpubHostFragment : Fragment() {
                     owner.next(if (forward) 1 else -1)
                 } else onCenterTap()
             }
-            if (settingsGesture == ReaderSettingsGesture.LONG_PRESS) {
+            if (activeSettingsGesture() == ReaderSettingsGesture.LONG_PRESS) {
                 navigate()
                 return true
             }
