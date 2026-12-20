@@ -31,6 +31,7 @@ interface ArchiveBookmarkAccess {
 }
 
 data class EpubReaderUi(val opened: Boolean = false, val error: String? = null,
+    val sourceAvailability: org.bookreader.mobile.model.BookAvailability? = null,
     val currentPosition: Int? = null, val totalPositions: Int? = null,
     val settings: ReaderSettings = ReaderSettings(), val settingsError: Boolean = false,
     val settingsSaving: Boolean = false, val hostVersion: Int = 0, val fragmentVersion: Int = 0,
@@ -42,9 +43,10 @@ data class EpubReaderUi(val opened: Boolean = false, val error: String? = null,
 @OptIn(ExperimentalReadiumApi::class)
 class EpubReaderController(val book: Book, private val file: File, private val verifySource: suspend () -> Unit,
     access: ReaderProgressAccess, parent: CoroutineScope, private val settingsAccess: ReaderSettingsAccess,
-    private val bookmarkAccess: ArchiveBookmarkAccess, private val fontStore: UserFontStore,
+    private val bookmarkAccess: ArchiveBookmarkAccess, private val fontStore: UserFontStore? = null,
     annotationsAccess: org.bookreader.mobile.annotation.EpubAnnotationsAccess? = null, annotationScript: String = "",
-    private val cacheDirectory: File? = null) {
+    private val cacheDirectory: File? = null,
+    loadAnnotationScript: (suspend () -> String)? = null) {
     private val lifetime = SupervisorJob(parent.coroutineContext[Job])
     private val scope = CoroutineScope(parent.coroutineContext + lifetime)
     val progress = ArchiveProgressController(book, access, scope)
@@ -74,7 +76,7 @@ class EpubReaderController(val book: Book, private val file: File, private val v
     private var queryGeneration = 0
     val annotations = EpubReaderAnnotations(book, scope, progress::readySession,
         { progress.state.value.phase == ArchiveReaderPhase.READY && !closing }, annotationsAccess,
-        EpubAnnotationBridge(annotationScript), ::validate, { navigate(it) })
+        EpubAnnotationBridge(loadAnnotationScript ?: { annotationScript }), ::validate, { navigate(it) })
     private val openJob = scope.launch {
         val settingsDeferred = async {
             try { settingsAccess.load(book.id) }
@@ -106,7 +108,9 @@ class EpubReaderController(val book: Book, private val file: File, private val v
             val total = withContext(Dispatchers.IO) { opened.positionsByReadingOrder().sumOf { it.size } }
             mutableState.update { it.copy(opened = true, totalPositions = total.takeIf { count -> count > 0 }) }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { fail("EPUB 또는 저장된 위치를 열지 못했습니다. 기존 기록은 보존됩니다.") }
+        catch (failure: Exception) {
+            fail("EPUB 또는 저장된 위치를 열지 못했습니다. 기존 기록은 보존됩니다.", (failure as? ArchiveSourceException)?.availability)
+        }
         finally {
             settingsDeferred.cancel()
             verifyDeferred.cancel()
@@ -132,7 +136,7 @@ class EpubReaderController(val book: Book, private val file: File, private val v
         }
     } }
     fun initialLocator(): Locator? = pendingJump ?: (progress.state.value.accepted as? EpubLocator)?.let(::sdk)
-    fun customFont(): UserFont? = fontStore.find(state.value.settings.customFontId)
+    fun customFont(): UserFont? = fontStore?.find(state.value.settings.customFontId)
     fun preferences(): EpubPreferences = state.value.settings.let {
         EpubPreferences(scroll = it.readingMode == TxtReadingMode.SCROLL, fontSize = it.fontSizeSp / 18.0,
             lineHeight = it.lineHeight.toDouble(), publisherStyles = it.epubPublisherStyles,
@@ -261,7 +265,10 @@ class EpubReaderController(val book: Book, private val file: File, private val v
     }
     fun externalOpenFailed() { mutableState.update { it.copy(notice = "브라우저를 열지 못했습니다. 독서는 계속할 수 있습니다.") } }
     fun dismissExternal() { mutableState.update { it.copy(externalUrl = null) } }
-    fun fail(message: String) { progress.restorationFailed(); mutableState.update { it.copy(error = message) } }
+    fun fail(message: String, availability: org.bookreader.mobile.model.BookAvailability? = null) {
+        progress.restorationFailed()
+        mutableState.update { it.copy(error = message, sourceAvailability = availability ?: it.sourceAvailability) }
+    }
 
     fun search(query: String) {
         if (query.isBlank() || query.length > 256 || closing) return

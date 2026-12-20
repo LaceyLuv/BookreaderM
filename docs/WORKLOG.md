@@ -1,3 +1,22 @@
+## 2026-12-20 최초 실행 2단계 온보딩·설정 제스처(PR #23), Import FD/프로필 안정화(PR #24), TXT 리플로우 교착·CI 캐시(PR #25) 및 아카이브 가용성/서재 성능 개선
+
+1. **최초 실행 2단계 온보딩 & 설정 제스처 ([PR #23](https://github.com/LaceyLuv/BookreaderM/pull/23), `4a04c4c0` → `main` `22941297`):**
+   - `ReaderSettings.kt` · `ReaderSettingsDao.kt` · `ReaderSettingsRepository.kt`: v1 JSON 호환 `ReaderSettingsGesture`(`DOUBLE_TAP` / `LONG_PRESS`) 및 빈 서재 CAS 전역 저장(`loadGlobal` / `saveGlobal`) 추가(Room 9 스키마 유지).
+   - `AppViewModel.kt` · `AndroidStores.kt` · `FirstLaunchOnboardingDialog.kt` · `SettingsComponents.kt` · `ReaderSettingsDialog.kt`: 최초 실행 시 서재(`AppTab.LIBRARY`) 위에 1단계(스크롤/페이지) → 2단계(더블탭/여백 길게 누르기) 창 표시, 완료 플래그(`initial_setup_completed`, fail-closed) 영속화, 앱 설정 탭/리더 설정 창 재변경 지원(콜드 스타트 계약 #1 유지).
+   - `ReaderGestureSurface.kt` · `TxtReaderScreen.kt` · `TxtPageContent.kt` · `EpubHostFragment.kt` · `EpubReaderScreen.kt`: TXT·EPUB 더블탭/여백 길게 누르기 설정 열기(본문 텍스트 선택/형광펜 보호, 만화 더블탭 줌 미변경), `AndroidFragment.onUpdate` stale 캡처 근본 원인 수정(`4a04c4c0`).
+   - 검증: 로컬 `./scripts/ci-check.sh` exit 0 (`PASS`), 원격 `BookReader Mobile Checks` (`50585372624`) `PASS`, `BookReader Mobile Device Tests` PR (`50585372635`) API 26·34·36 93/93 `PASS`(최초 API 26 `ManagedImportAndroidTest` 시작 경합 1건 재실행 후 `PASS`, 중복 push run `50585369189` API 36 KSP fetch 실패·API 26 TXT 스와이프 1건 보존).
+2. **Import FD 취소 경합·공용 디렉터리 보호·Flaky 테스트·ART Baseline Profile 교정 ([PR #24](https://github.com/LaceyLuv/BookreaderM/pull/24), `fd52e6c7` → `main` `1cbd399d`):**
+   - `baseline-prof.txt` · `BaselineProfileRulesTest.kt`: `database/AndroidDatabaseOwner` 및 실제 UI 클래스 규칙 교정 + 클래스패스 자동 검증 테스트 추가(`c4f39b8f`).
+   - `AndroidManagedImportFiles.kt` · `BookCoverStore.kt` · `UserFontStore.kt` · `AppViewModelTest.kt` · `ManagedImportAndroidTest.kt`: Codex 위임(`fd52e6c7`)으로 raw FD 동시 `close()`/`Os.poll` 경합 제거, `remove()`의 공용 `managed/imports`·`managed/books` 삭제 방지, `stalledProviderCopy` UI 대기 및 `worker` executor 종료 전 `modelJob.join()` 수정.
+   - 검증: 원격 `BookReader Mobile Checks` 2/2 `PASS`, `BookReader Mobile Device Tests` API 26·34·36 PR·push 6/6 전체 `PASS`(8/8 `CLEAN`, 최초 PR API 34 runner OOM `adb fork failed` 1회 재실행 `PASS`).
+3. **TXT 페이지 모드 `REFLOWING` 교착 해소·필수 테스트 등록·CI Gradle 캐시 ([PR #25](https://github.com/LaceyLuv/BookreaderM/pull/25), `b916d561` → `main` `b07d7ad0`):**
+   - `TxtPageContent.kt` · `TxtReaderController.kt` · `TxtReaderScreen.kt` · `TxtPageIndex.kt`: `TxtPageLayoutKey`에서 중복 `insets`·색상 제거, `key(engine)` + 활성 엔진 기준 `lastVerifiedPage` 검증으로 1줄 미만 높이 변화 시 `REFLOWING` 영구 교착 차단, `requiresLayoutReflow()`로 테마/제스처/밝기 등 비레이아웃 설정 변경 시 불필요 리플로우 제거.
+   - `scripts/required-tests.json` · `.github/workflows/{mobile-ci,mobile-device-tests,build-signed-apk}.yml`: PR #23 신규 10건 + P0-1 회귀 2건(`TxtReaderControllerTest`, `TxtPageReflowTest`) 등록 및 `cache: 'gradle'` + ENOSPC `sudo` 후 소유권 복구 추가.
+   - 검증: 로컬 `./scripts/ci-check.sh` exit 0 (`PASS`), 원격 `BookReader Mobile Checks` 2/2 `PASS`, `BookReader Mobile Device Tests` PR (`50605796447`) API 26·34·36 1차 시도 94/94 `PASS`.
+4. **후속 개선(`gemini/availability-perf-and-docs-sync` + `neon/reader-gesture-ergonomics` PR #26):**
+   - EPUB·만화 원본 유실/손상 시 `MISSING`/`CORRUPT` 자동 갱신(`ArchiveSourceException` + `AppViewModel.observeReaderAvailability`), `AppViewModel.ensureArtwork` 중복 DB 조회 단축, `AndroidLibraryArtwork` EPUB 보호 캐시 워밍·만화 ZIP 재사용, `EpubAnnotationBridge` 오프메인 지연 스크립트 로드, `BaselineProfileRulesTest` 등 필수 테스트 등록.
+   - 실기기 터치·성능·TalkBack·16KB 실제 OS·서명 배포 검증은 `NOT_RUN`(출시 판정 `BLOCKED` 유지).
+
 ## 2026-11-28 `0.8.3` (code 15) 열기·페이지 넘김 속도 4단계 구조 전면 최적화 및 서명 APK 검증
 
 사용자 승인("1단계부터 4단계까지 끝까지 완수해줘")에 따라 4개 독립 PR([PR #17](https://github.com/LaceyLuv/BookreaderM/pull/17) → [PR #18](https://github.com/LaceyLuv/BookreaderM/pull/18) → [PR #19](https://github.com/LaceyLuv/BookreaderM/pull/19) → [PR #20](https://github.com/LaceyLuv/BookreaderM/pull/20))을 단계별로 구현·CI 검증·`main` 병합 완료하고(`fc4a72f06562601d77562fdfca2a49c446fbc917`, `0.8.3`/versionCode 15/Room 9 14개 테이블·`ReaderSettingsCodec` v1 유지), 동일 영구 서명키로 `BookreaderM-0.8.3-code15-signed.apk`를 빌드·재다운로드 검증했다. 모든 보안·무결성·진행도 보호 계약(SHA-256/CRC fail-closed, 복원 완료 전 진행도 저장 금지, Room 9 스키마 유지)을 유지했다.

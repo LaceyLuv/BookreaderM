@@ -1,4 +1,11 @@
-## 2026-11-28 최신 — Issue #3 (Phase 4-2) 책·사용자 글꼴 원본 선택 백업 및 재개 커밋 구현·자동 검증 완료
+## 2026-12-20 최신 — 최초 실행 온보딩·제스처(PR #23), Import FD/프로필 안정화(PR #24), TXT 리플로우 교착·CI 캐시(PR #25) `main` 병합 완료
+
+- `0.8.3`(code 15, `fc4a72f0`) 이후 [PR #23](https://github.com/LaceyLuv/BookreaderM/pull/23)(`22941297`), [PR #24](https://github.com/LaceyLuv/BookreaderM/pull/24)(`1cbd399d`), [PR #25](https://github.com/LaceyLuv/BookreaderM/pull/25)(`b07d7ad0`)이 모두 로컬 `./scripts/ci-check.sh`와 원격 `BookReader Mobile Checks` + `BookReader Mobile Device Tests` API 26·34·36 통과 후 `main`에 병합됐다(상세 SHA·실행 ID는 [작업 기록](WORKLOG.md) 참조).
+- Room 9 14개 테이블 스키마·`ReaderSettingsCodec` v1 호환성·콜드 스타트 서재 계약(#1)을 유지했다.
+- 진행 중 후속: [PR #26](https://github.com/LaceyLuv/BookreaderM/pull/26)(`NEON-CODEX reader-gesture-ergonomics`: TXT 글리프 판정·제스처 응답속도·EPUB `viewLifecycleOwner` 가드) 및 `gemini/availability-perf-and-docs-sync`(EPUB/만화 `MISSING`/`CORRUPT` 자동 갱신·서재 아트워크/오프메인 최적화·문서/`required-tests.json` 동기화).
+- 실기기 업데이트 설치·터치/성능·TalkBack·16KB 실제 OS·신규 서명 APK(`0.8.4` / code 16) 및 공개 배포 검증은 `NOT_RUN`이며 전체 출시 판정은 `BLOCKED`를 유지한다.
+
+## 2026-11-28 — Issue #3 (Phase 4-2) 책·사용자 글꼴 원본 선택 백업 및 재개 커밋 구현·자동 검증 완료
 
 - PR #7 검증 기준(`0ce19a0a`) 위 `gemini/phase4-2-asset-backup` 브랜치에서 [Issue #3](https://github.com/LaceyLuv/BookreaderM/issues/3)(Phase 4-2)을 구현했다([ADR 0013](adr/0013-resumable-asset-backup.md)).
 - 기본 백업은 기존 v1 기록 전용을 유지하며, 사용자가 **책 원본 파일 함께 저장** / **등록한 사용자 글꼴 함께 저장**을 선택하면 v2 비압축 스트리밍 컨테이너로 저장하고, v1·v2 모두 읽기 호환 및 fail-closed 검증을 적용한다.
