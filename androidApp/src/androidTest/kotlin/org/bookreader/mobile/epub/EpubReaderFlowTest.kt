@@ -11,6 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import kotlinx.coroutines.*
 import org.bookreader.mobile.reader.advancedReaderSetting
+import org.bookreader.mobile.reader.doubleTapReader
 import org.bookreader.mobile.reader.readerControl
 import org.bookreader.mobile.reader.tapReader
 import org.bookreader.mobile.MainActivity
@@ -197,8 +198,14 @@ class EpubReaderFlowTest {
         val active = reader()
         val anchor = active.progress.state.value.accepted
         val generation = active.progress.state.value.generation
-        compose.tapReader("epub", .5f)
-        compose.tapReader("epub", .5f)
+        compose.doubleTapReader("epub", .5f)
+        waitFor("reader_settings_dialog")
+        compose.onNodeWithTag("reader_settings_close").performClick()
+        compose.onNodeWithTag("epub_chrome").assertDoesNotExist()
+        assertEquals(anchor, active.progress.state.value.accepted)
+        assertEquals(generation, active.progress.state.value.generation)
+
+        compose.doubleTapReader("epub", .85f)
         waitFor("reader_settings_dialog")
         compose.onNodeWithTag("reader_settings_close").performClick()
         compose.onNodeWithTag("epub_chrome").assertDoesNotExist()

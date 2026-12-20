@@ -86,8 +86,17 @@ internal fun FirstLaunchOnboardingDialog(state: OnboardingUiState, actions: Onbo
 internal fun ReadingModeOptions(prefix: String, mode: TxtReadingMode, enabled: Boolean, select: (TxtReadingMode) -> Unit) {
     Column(Modifier.selectableGroup()) {
         TxtReadingMode.entries.forEach { option ->
-            ChoiceRow("${prefix}_reading_mode_${option.name}", if (option == TxtReadingMode.PAGES) "페이지 방식" else "스크롤 방식",
-                option == mode, enabled) { select(option) }
+            ChoiceRow(
+                tag = "${prefix}_reading_mode_${option.name}",
+                label = if (option == TxtReadingMode.PAGES) "페이지 방식" else "스크롤 방식",
+                description = if (option == TxtReadingMode.PAGES) {
+                    "좌우 탭·스와이프로 한 쪽씩 넘겨 읽기"
+                } else {
+                    "위아래로 부드럽게 이어서 읽기"
+                },
+                selected = option == mode,
+                enabled = enabled,
+            ) { select(option) }
         }
     }
 }
@@ -96,24 +105,46 @@ internal fun ReadingModeOptions(prefix: String, mode: TxtReadingMode, enabled: B
 internal fun GestureOptions(prefix: String, gesture: ReaderSettingsGesture, enabled: Boolean, select: (ReaderSettingsGesture) -> Unit) {
     Column(Modifier.selectableGroup()) {
         ReaderSettingsGesture.entries.forEach { option ->
-            ChoiceRow("${prefix}_gesture_${option.name}", if (option == ReaderSettingsGesture.DOUBLE_TAP) "화면 더블탭" else "여백 길게 누르기",
-                option == gesture, enabled) { select(option) }
+            ChoiceRow(
+                tag = "${prefix}_gesture_${option.name}",
+                label = if (option == ReaderSettingsGesture.DOUBLE_TAP) "화면 더블탭" else "여백 길게 누르기",
+                description = if (option == ReaderSettingsGesture.DOUBLE_TAP) {
+                    "읽는 화면을 두 번 빠르게 탭해 설정 열기"
+                } else {
+                    "본문 바깥 여백을 길게 눌러 설정 열기"
+                },
+                selected = option == gesture,
+                enabled = enabled,
+            ) { select(option) }
         }
     }
-    Text("TXT와 EPUB에서 본문을 길게 누르면 텍스트를 선택할 수 있어요. 길게 눌러 설정을 열 때는 여백을 눌러 주세요. 만화는 더블탭으로 확대합니다.",
-        style = MaterialTheme.typography.bodySmall)
+    Text(
+        text = "TXT와 EPUB에서 본문을 길게 누르면 텍스트를 선택할 수 있어요. 길게 눌러 설정을 열 때는 여백을 눌러 주세요. 만화는 더블탭으로 확대합니다.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
-private fun ChoiceRow(tag: String, label: String, selected: Boolean, enabled: Boolean, choose: () -> Unit) {
+private fun ChoiceRow(
+    tag: String,
+    label: String,
+    description: String,
+    selected: Boolean,
+    enabled: Boolean,
+    choose: () -> Unit,
+) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag)
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag(tag)
             .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = choose)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         RadioButton(selected = selected, onClick = null, enabled = enabled)
-        Text(label, Modifier.weight(1f))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }

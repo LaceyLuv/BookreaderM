@@ -145,7 +145,7 @@ fun Modifier.readerGestures(
                             pendingTap?.cancel()
                             val fraction = last.position.x / size.width.coerceAtLeast(1)
                             lastReaderGestureTrace = "tap(frac=$fraction)"
-                            val tapDelayMs = if (enableDoubleTap) viewConfiguration.doubleTapTimeoutMillis else 0L
+                            val tapDelayMs = if (enableDoubleTap) minOf(240L, viewConfiguration.doubleTapTimeoutMillis) else 0L
                             pendingTap = launch {
                                 delay(tapDelayMs)
                                 if (enabledState) tap(fraction)

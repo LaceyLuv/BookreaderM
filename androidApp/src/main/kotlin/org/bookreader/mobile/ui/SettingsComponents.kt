@@ -78,19 +78,34 @@ internal fun SettingsBodyContent(
                 val enabled = !state.globalReaderSettingsSaving && !state.globalReaderSettingsError
                 if (state.globalReaderSettingsError) {
                     Surface(color = MaterialTheme.colorScheme.errorContainer) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                            Text("독서 설정을 불러오거나 저장하지 못했습니다.")
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Text(
+                                text = "독서 설정을 불러오거나 저장하지 못했습니다.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
                             TextButton(onClick = actions.retry, enabled = !state.globalReaderSettingsSaving) {
                                 Text("다시 읽기")
                             }
                         }
                     }
+                    SettingsHairlineDivider()
                 }
-                Text("기본 읽기 방식", style = MaterialTheme.typography.titleSmall)
-                ReadingModeOptions("settings", state.globalReaderSettings.readingMode, enabled, actions.updateMode)
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("기본 읽기 방식", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    ReadingModeOptions("settings", state.globalReaderSettings.readingMode, enabled, actions.updateMode)
+                }
                 SettingsHairlineDivider()
-                Text("설정 열기 제스처", style = MaterialTheme.typography.titleSmall)
-                GestureOptions("settings", state.globalReaderSettings.settingsGesture, enabled, actions.updateGesture)
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("설정 열기 제스처", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    GestureOptions("settings", state.globalReaderSettings.settingsGesture, enabled, actions.updateGesture)
+                }
             }
         }
 

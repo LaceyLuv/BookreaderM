@@ -60,8 +60,11 @@ class EpubHostFragment : Fragment() {
     private var selecting = false
     private var hold: Job? = null
     private var singleTap: Job? = null
+    private var pendingSingleTapAction: (() -> Unit)? = null
     private var downX = 0f
     private var downY = 0f
+    private var tapDownX = 0f
+    private var tapDownY = 0f
     private var tapX = 0f
     private var tapY = 0f
     private var held = false
@@ -71,6 +74,19 @@ class EpubHostFragment : Fragment() {
         hold = null
         singleTap?.cancel()
         singleTap = null
+        pendingSingleTapAction = null
+    }
+
+    private fun scheduleSingleTap(action: () -> Unit) {
+        singleTap?.cancel()
+        pendingSingleTapAction = action
+        singleTap = viewLifecycleOwner.lifecycleScope.launch {
+            delay(ViewConfiguration.getDoubleTapTimeout().toLong())
+            val pending = pendingSingleTapAction
+            pendingSingleTapAction = null
+            singleTap = null
+            pending?.invoke()
+        }
     }
 
     private fun readyForGesture() = !touchExploration && !selecting && isResumed &&
@@ -101,13 +117,22 @@ class EpubHostFragment : Fragment() {
                 held = false
                 downX = event.x
                 downY = event.y
+                if (settingsGesture == ReaderSettingsGesture.DOUBLE_TAP && singleTap?.isActive == true) {
+                    val slop = ViewConfiguration.get(root.context).scaledDoubleTapSlop
+                    val dx = event.x - tapDownX
+                    val dy = event.y - tapDownY
+                    if (dx * dx + dy * dy <= slop * slop) {
+                        // Keep the first tap pending until the second tap finishes WebView click dispatch.
+                        pendingSingleTapAction?.let(::scheduleSingleTap)
+                    }
+                }
                 if (settingsGesture != ReaderSettingsGesture.LONG_PRESS || !readyForGesture()) return
                 val origin = IntArray(2)
                 root.getLocationOnScreen(origin)
                 val x = origin[0] + downX
                 val y = origin[1] + downY
                 hold = viewLifecycleOwner.lifecycleScope.launch {
-                    delay(ViewConfiguration.getLongPressTimeout().toLong())
+                    delay(ViewConfiguration.getLongPressTimeout().toLong() + 60L)
                     if (!readyForGesture()) return@launch
                     val page = webPageAt(root, x.toInt(), y.toInt()) ?: return@launch
                     if (page.width <= 0 || page.height <= 0) return@launch
@@ -125,7 +150,7 @@ class EpubHostFragment : Fragment() {
                           const el = document.elementFromPoint(x, y);
                           if (!el || el.closest('a,img,button,input,textarea,select,video,audio,svg,iframe,[contenteditable],[role=button]')) return false;
                           const pos = document.caretRangeFromPoint(x, y);
-                          if (!pos) return false;
+                          if (!pos) return el === document.body || el === document.documentElement;
                           const node = pos.startContainer, offset = pos.startOffset;
                           if (node.nodeType !== Node.TEXT_NODE) return el === document.body || el === document.documentElement;
                           // A nearest caret can be far outside a glyph. Check both adjacent characters.
@@ -170,7 +195,10 @@ class EpubHostFragment : Fragment() {
             val owner = controller ?: return false
             val host = navigator ?: return false
             if (!readyForGesture()) return false
-            if (held) return true
+            if (held) {
+                held = false
+                return true
+            }
             val width = host.publicationView.width.coerceAtLeast(1)
             val fraction = event.point.x / width
             // Readium dispatches this only after links, selection and publication handlers.
@@ -195,13 +223,11 @@ class EpubHostFragment : Fragment() {
                 cancelGestures()
                 onSettingsGesture()
             } else {
-                singleTap?.cancel()
                 tapX = x
                 tapY = y
-                singleTap = viewLifecycleOwner.lifecycleScope.launch {
-                    delay(ViewConfiguration.getDoubleTapTimeout().toLong())
-                    navigate()
-                }
+                tapDownX = downX
+                tapDownY = downY
+                scheduleSingleTap(::navigate)
             }
             return true
         }
@@ -282,8 +308,12 @@ class EpubHostFragment : Fragment() {
                 }
             },
             listener = object : EpubNavigatorFragment.Listener {
-                override fun onExternalLinkActivated(url: AbsoluteUrl) { current.externalLink(url) }
+                override fun onExternalLinkActivated(url: AbsoluteUrl) {
+                    cancelGestures()
+                    current.externalLink(url)
+                }
                 override fun shouldFollowInternalLink(link: Link, context: HyperlinkNavigator.LinkContext?): Boolean {
+                    cancelGestures()
                     current.beforeInternalLink(); return true
                 }
                 override fun onResourceLoadFailed(href: Url, error: ReadError) { current.fail("EPUB 리소스를 읽지 못했습니다. 기존 독서 기록은 유지됩니다.") }
