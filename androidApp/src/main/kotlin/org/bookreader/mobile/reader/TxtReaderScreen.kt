@@ -242,7 +242,7 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
                     typography,
                     background,
                     Modifier.fillMaxSize().background(background).padding(horizontal = settings.marginDp.dp, vertical = 12.dp),
-                    selectionModifier = Modifier.trackReaderText(selectionHit),
+                    selectionModifier = { layout -> Modifier.trackReaderText(selectionHit, layout) },
                     turnBridge = pageTurnBridge,
                     highlights = highlights,
                     dragOffsetPx = { dragOffsetPx.floatValue },
@@ -277,7 +277,9 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
                                 DisposableEffect(layouts, index) {
                                     onDispose { layouts.remove(index) }
                                 }
-                                androidx.compose.foundation.text.selection.SelectionContainer(modifier = Modifier.trackReaderText(selectionHit)) {
+                                androidx.compose.foundation.text.selection.SelectionContainer(
+                                    modifier = Modifier.trackReaderText(selectionHit) { layouts[index] },
+                                ) {
                                     Text(
                                         highlightedTxt(state.cache.fragments[index].start, requireNotNull(text), highlights),
                                         style = typography,

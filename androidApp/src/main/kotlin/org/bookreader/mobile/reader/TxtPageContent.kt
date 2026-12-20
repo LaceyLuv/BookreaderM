@@ -86,7 +86,7 @@ fun TxtPageContent(
     turnBridge: TxtPageTurnBridge? = null,
     highlights: List<org.bookreader.mobile.annotation.TxtAnnotation> = emptyList(),
     dragOffsetPx: () -> Float = { 0f },
-    selectionModifier: Modifier = Modifier,
+    selectionModifier: (() -> TextLayoutResult?) -> Modifier = { Modifier },
     onAvailability: (Boolean, Boolean) -> Unit = { _, _ -> },
 ) {
     val density = LocalDensity.current
@@ -378,7 +378,10 @@ fun TxtPageContent(
                         },
                 ) {
                     key(engine) {
-                        androidx.compose.foundation.text.selection.SelectionContainer(modifier = selectionModifier) {
+                        var verifiedLayout by remember(displayed.text, displayed.lines) {
+                            mutableStateOf<TextLayoutResult?>(null)
+                        }
+                        androidx.compose.foundation.text.selection.SelectionContainer {
                             Text(
                                 highlightedText,
                                 style = style,
@@ -386,18 +389,23 @@ fun TxtPageContent(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .then(overflowScroll)
+                                    .then(selectionModifier { verifiedLayout })
                                     .testTag("reader_page"),
                                 onTextLayout = { actual ->
                                     if (latestEngine !== prepared.engine) return@Text
                                     if (actual.lineCount == displayed.lines &&
                                         actual.getLineEnd(actual.lineCount - 1, visibleEnd = false) == displayed.text.length
                                     ) {
+                                        verifiedLayout = actual
                                         lastVerifiedPage = displayed
                                         if (controller.state.value.restoreGeneration == prepared.generation) {
                                             measuredGeneration = prepared.generation
                                         }
-                                    } else if (controller.state.value.restoreGeneration == prepared.generation) {
-                                        controller.restoreFailed()
+                                    } else {
+                                        verifiedLayout = null
+                                        if (controller.state.value.restoreGeneration == prepared.generation) {
+                                            controller.restoreFailed()
+                                        }
                                     }
                                 },
                             )

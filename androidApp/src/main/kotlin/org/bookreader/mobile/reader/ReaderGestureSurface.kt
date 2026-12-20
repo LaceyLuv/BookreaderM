@@ -9,6 +9,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextLayoutResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -24,10 +25,17 @@ internal class ReaderTextHit {
     var blocked = false
 }
 
-internal fun Modifier.trackReaderText(hit: ReaderTextHit): Modifier = pointerInput(hit) {
-    awaitEachGesture {
-        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        hit.blocked = true
+internal fun Modifier.trackReaderText(
+    hit: ReaderTextHit,
+    layout: () -> TextLayoutResult? = { null },
+): Modifier = composed {
+    val currentLayout by rememberUpdatedState(layout)
+    pointerInput(hit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            // Protect selection until the text has a verified layout.
+            hit.blocked = currentLayout()?.hitsVisibleText(down.position, paddingPx = 4f * density) ?: true
+        }
     }
 }
 
@@ -145,7 +153,7 @@ fun Modifier.readerGestures(
                             pendingTap?.cancel()
                             val fraction = last.position.x / size.width.coerceAtLeast(1)
                             lastReaderGestureTrace = "tap(frac=$fraction)"
-                            val tapDelayMs = if (enableDoubleTap) minOf(240L, viewConfiguration.doubleTapTimeoutMillis) else 0L
+                            val tapDelayMs = if (enableDoubleTap) minOf(200L, viewConfiguration.doubleTapTimeoutMillis) else 0L
                             pendingTap = launch {
                                 delay(tapDelayMs)
                                 if (enabledState) tap(fraction)

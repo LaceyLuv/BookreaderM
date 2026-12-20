@@ -59,6 +59,7 @@ class EpubHostFragment : Fragment() {
         }
     private var selecting = false
     private var hold: Job? = null
+    private var pendingMarginCheck: Any? = null
     private var singleTap: Job? = null
     private var pendingSingleTapAction: (() -> Unit)? = null
     private var downX = 0f
@@ -69,19 +70,28 @@ class EpubHostFragment : Fragment() {
     private var tapY = 0f
     private var held = false
 
-    private fun cancelGestures() {
+    private fun cancelHold() {
         hold?.cancel()
         hold = null
+        pendingMarginCheck = null
+    }
+
+    private fun cancelGestures() {
+        cancelHold()
         singleTap?.cancel()
         singleTap = null
         pendingSingleTapAction = null
     }
 
-    private fun scheduleSingleTap(action: () -> Unit) {
+    private fun scheduleSingleTap(
+        action: () -> Unit,
+        delayMs: Long = minOf(220L, ViewConfiguration.getDoubleTapTimeout().toLong()),
+    ) {
+        val scope = viewLifecycleOwnerLiveData.value?.lifecycleScope ?: return
         singleTap?.cancel()
         pendingSingleTapAction = action
-        singleTap = viewLifecycleOwner.lifecycleScope.launch {
-            delay(ViewConfiguration.getDoubleTapTimeout().toLong())
+        singleTap = scope.launch {
+            delay(delayMs)
             val pending = pendingSingleTapAction
             pendingSingleTapAction = null
             singleTap = null
@@ -116,8 +126,7 @@ class EpubHostFragment : Fragment() {
         val activeGesture = activeSettingsGesture()
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                hold?.cancel()
-                hold = null
+                cancelHold()
                 held = false
                 downX = event.x
                 downY = event.y
@@ -127,7 +136,9 @@ class EpubHostFragment : Fragment() {
                     val dy = event.y - tapDownY
                     if (dx * dx + dy * dy <= slop * slop) {
                         // Keep the first tap pending until the second tap finishes WebView click dispatch.
-                        pendingSingleTapAction?.let(::scheduleSingleTap)
+                        pendingSingleTapAction?.let { action ->
+                            scheduleSingleTap(action, ViewConfiguration.getDoubleTapTimeout().toLong())
+                        }
                     }
                 }
                 if (activeGesture != ReaderSettingsGesture.LONG_PRESS || !readyForGesture()) return
@@ -135,7 +146,8 @@ class EpubHostFragment : Fragment() {
                 root.getLocationOnScreen(origin)
                 val x = origin[0] + downX
                 val y = origin[1] + downY
-                hold = viewLifecycleOwner.lifecycleScope.launch {
+                val scope = viewLifecycleOwnerLiveData.value?.lifecycleScope ?: return
+                hold = scope.launch {
                     delay(ViewConfiguration.getLongPressTimeout().toLong() + 60L)
                     if (!readyForGesture()) return@launch
                     val page = webPageAt(root, x.toInt(), y.toInt()) ?: return@launch
@@ -144,7 +156,9 @@ class EpubHostFragment : Fragment() {
                     val u = (x - origin[0]) / page.width
                     val v = (y - origin[1]) / page.height
                     if (u !in 0f..1f || v !in 0f..1f) return@launch
-                    val pending = hold ?: return@launch
+                    // UP cancels only the timer. A started hit test owns a separate token.
+                    val pending = Any()
+                    pendingMarginCheck = pending
                     // Only geometry goes in and only a literal boolean is accepted back.
                     page.evaluateJavascript("""
                         (() => {
@@ -169,8 +183,11 @@ class EpubHostFragment : Fragment() {
                           return true;
                         })()
                     """.trimIndent()) { margin ->
-                        if (margin == "true" && hold === pending && readyForGesture() &&
-                            page.isAttachedToWindow && activeSettingsGesture() == ReaderSettingsGesture.LONG_PRESS) {
+                        if (pendingMarginCheck !== pending) return@evaluateJavascript
+                        pendingMarginCheck = null
+                        if (margin == "true" && readyForGesture() && page.isAttachedToWindow &&
+                            webPageAt(root, x.toInt(), y.toInt()) === page &&
+                            activeSettingsGesture() == ReaderSettingsGesture.LONG_PRESS) {
                             held = true
                             onSettingsGesture()
                         }
@@ -199,6 +216,7 @@ class EpubHostFragment : Fragment() {
             val owner = controller ?: return false
             val host = navigator ?: return false
             if (!readyForGesture()) return false
+            if (pendingMarginCheck != null) return true
             if (held) {
                 held = false
                 return true
@@ -266,9 +284,10 @@ class EpubHostFragment : Fragment() {
                     override fun onDestroyActionMode(mode: ActionMode) { selecting = false }
                     override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
                         val live = navigator ?: return false
+                        val scope = viewLifecycleOwnerLiveData.value?.lifecycleScope ?: return false
                         when (item.itemId) {
                             0x426d0001 -> current.annotations.capture { mode.finish() }
-                            android.R.id.copy -> viewLifecycleOwner.lifecycleScope.launch {
+                            android.R.id.copy -> scope.launch {
                                 try {
                                 val raw = live.evaluateJavascript("(() => { const s=window.getSelection(); if(!s || s.isCollapsed) return null; const r=s.getRangeAt(0); const t=r.toString(); return t.length<=262144?t:null; })()")
                                 val selected = raw?.let { org.json.JSONTokener(it).nextValue() as? String }
@@ -282,7 +301,7 @@ class EpubHostFragment : Fragment() {
                                     if (isAdded) android.widget.Toast.makeText(requireContext(), "선택한 문장을 복사하지 못했습니다.", android.widget.Toast.LENGTH_SHORT).show()
                                 }
                             }
-                            android.R.id.selectAll -> viewLifecycleOwner.lifecycleScope.launch {
+                            android.R.id.selectAll -> scope.launch {
                                 live.evaluateJavascript("document.execCommand('selectAll');")
                             }
                             else -> return false

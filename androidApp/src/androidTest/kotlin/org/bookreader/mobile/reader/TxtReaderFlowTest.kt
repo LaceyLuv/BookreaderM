@@ -1430,7 +1430,55 @@ class TxtReaderFlowTest {
             waitFor("reader_settings_dialog")
             assertEquals(anchor, active.state.value.stableOffset)
             compose.onNodeWithTag("reader_settings_close").performClick()
-            surface.performTouchInput { longClick(center) }
+            // The screen center can now legitimately be empty space on a wrapped line.
+            val tag = if (active.state.value.settings.readingMode == org.bookreader.mobile.settings.TxtReadingMode.SCROLL) {
+                "reader_fragment_0"
+            } else "reader_page"
+            val body = compose.onNodeWithTag(tag, useUnmergedTree = true)
+            val layouts = mutableListOf<TextLayoutResult>()
+            body.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val glyph = layouts.single().getBoundingBox(1).center
+            body.performTouchInput { longClick(glyph) }
+            compose.mainClock.advanceTimeBy(600)
+            compose.onNodeWithTag("reader_settings_dialog").assertDoesNotExist()
+            assertEquals(anchor, active.state.value.stableOffset)
+        } finally { restoreReaderGlobalSettings(original) }
+    }
+
+    @Test fun pageHeadingWhitespaceOpensSettingsButHeadingTextKeepsReadingPosition() {
+        val original = runBlocking { observerDatabase.readerSettingsDao().global() }
+        try {
+            sendFixture("reader-toc")
+            waitFor("reader_ready")
+            val active = reader()
+            compose.readerControl("reader_settings").performClick()
+            compose.onNodeWithTag("reader_mode_PAGES").performScrollTo().performClick()
+            compose.advancedReaderSetting("reader_settings_gesture_LONG_PRESS").performClick()
+            compose.onNodeWithTag("reader_settings_apply").performClick()
+            compose.waitUntil(15_000) {
+                active.state.value.let {
+                    it.phase == TxtReaderPhase.READY &&
+                        it.settings.readingMode == org.bookreader.mobile.settings.TxtReadingMode.PAGES &&
+                        it.settings.settingsGesture == org.bookreader.mobile.settings.ReaderSettingsGesture.LONG_PRESS
+                }
+            }
+            if (compose.onAllNodesWithTag("reader_chrome").fetchSemanticsNodes().isNotEmpty()) {
+                compose.readerControl("reader_hide").performClick()
+                compose.waitUntil(5_000) { compose.onAllNodesWithTag("reader_chrome").fetchSemanticsNodes().isEmpty() }
+            }
+            val anchor = active.state.value.stableOffset
+            val page = compose.onNodeWithTag("reader_page")
+            val layouts = mutableListOf<TextLayoutResult>()
+            page.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertTrue(layout.layoutInput.text.text.startsWith("프롤로그"))
+            val glyph = layout.getBoundingBox(1).center
+            val space = androidx.compose.ui.geometry.Offset((layout.getLineRight(0) + layout.size.width) / 2f, glyph.y)
+            page.performTouchInput { longClick(space) }
+            waitFor("reader_settings_dialog")
+            assertEquals(anchor, active.state.value.stableOffset)
+            compose.onNodeWithTag("reader_settings_close").performClick()
+            page.performTouchInput { longClick(glyph) }
             compose.mainClock.advanceTimeBy(600)
             compose.onNodeWithTag("reader_settings_dialog").assertDoesNotExist()
             assertEquals(anchor, active.state.value.stableOffset)
