@@ -214,11 +214,23 @@ class TxtReaderController(
         cache.readRangeIndependent(start, maxUnits)
     }
 
+    private fun requiresLayoutReflow(previous: ReaderSettings, next: ReaderSettings): Boolean =
+        previous.readingMode != next.readingMode ||
+            previous.font != next.font ||
+            previous.customFontId != next.customFontId ||
+            previous.fontWeight != next.fontWeight ||
+            previous.fontWeightValue != next.fontWeightValue ||
+            previous.fontSizeSp != next.fontSizeSp ||
+            previous.lineHeight != next.lineHeight ||
+            previous.letterSpacingEm != next.letterSpacingEm ||
+            previous.marginDp != next.marginDp
+
     private fun applySettingsRead(loaded: ReaderSettingsRead?) {
         when (loaded) {
             null -> Unit
             is ReaderSettingsRead.Ready -> mutableState.update {
-                val reflow = it.phase in setOf(TxtReaderPhase.READY, TxtReaderPhase.REFLOWING)
+                val reflow = it.phase in setOf(TxtReaderPhase.READY, TxtReaderPhase.REFLOWING) &&
+                    requiresLayoutReflow(it.settings, loaded.value.effective)
                 it.copy(settings = loaded.value.effective, settingsLoaded = loaded.value, settingsError = false,
                     phase = if (reflow) TxtReaderPhase.REFLOWING else it.phase,
                     targetOffset = if (reflow) it.stableOffset ?: it.targetOffset else it.targetOffset,

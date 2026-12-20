@@ -37,11 +37,11 @@ import org.bookreader.mobile.settings.PageTransition
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Style includes font/size/line/letter/locale/break/hyphenation/font-padding policy. */
+/** Style includes font/size/line/letter/locale/break/hyphenation/font-padding policy (color excluded). */
 private data class TxtPageLayoutKey(
     val revision: String, val engine: String = "compose-1.9.3-page-1",
     val style: TextStyle, val resolvedFont: Any, val density: Float, val fontScale: Float,
-    val viewport: IntSize, val margin: Int, val insets: List<Int>, val locale: String,
+    val viewport: IntSize, val margin: Int, val locale: String,
     val direction: androidx.compose.ui.unit.LayoutDirection,
 )
 private data class LoadedPage(val engine: TxtPageEngine, val generation: Int, val page: TxtMeasuredPage)
@@ -62,6 +62,7 @@ class TxtPageTurnBridge {
 private fun DrawScope.drawCachedPage(
     page: TxtMeasuredPage,
     layout: TextLayoutResult,
+    textColor: Color,
     backgroundColor: Color,
     offsetX: Float,
 ) {
@@ -70,7 +71,7 @@ private fun DrawScope.drawCachedPage(
         val lastLine = (page.lines - 1).coerceIn(0, (layout.lineCount - 1).coerceAtLeast(0))
         val clipBottom = minOf(size.height, layout.getLineBottom(lastLine))
         clipRect(left = 0f, top = 0f, right = size.width, bottom = clipBottom) {
-            drawText(layout)
+            drawText(textLayoutResult = layout, color = textColor)
         }
     }
 }
@@ -91,28 +92,18 @@ fun TxtPageContent(
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val fontResolver = LocalFontFamilyResolver.current
-    val font = fontResolver.resolve(style.fontFamily, fontWeight = style.fontWeight ?: androidx.compose.ui.text.font.FontWeight.Normal).value
-    val insets = if (state.settings.window.fullscreen) {
-        WindowInsets.displayCutout
-    } else {
-        WindowInsets.systemBars.union(WindowInsets.displayCutout)
-    }
+    val layoutStyle = remember(style) { style.copy(color = Color.Unspecified) }
+    val font = fontResolver.resolve(layoutStyle.fontFamily, fontWeight = layoutStyle.fontWeight ?: androidx.compose.ui.text.font.FontWeight.Normal).value
     val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
     var size by remember(controller) { mutableStateOf(IntSize.Zero) }
     val key = TxtPageLayoutKey(
         requireNotNull(controller.book.currentRevision),
-        style = style,
+        style = layoutStyle,
         resolvedFont = font,
         density = density.density,
         fontScale = density.fontScale,
         viewport = size,
         margin = state.settings.marginDp,
-        insets = listOf(
-            insets.getLeft(density, direction),
-            insets.getTop(density),
-            insets.getRight(density, direction),
-            insets.getBottom(density),
-        ),
         locale = configuration.locales.toLanguageTags(),
         direction = direction,
     )
@@ -125,7 +116,7 @@ fun TxtPageContent(
         if (size.width > 0 && size.height > 0 && engineLength > 0L) {
             val engineMeasurer = TextMeasurer(fontResolver, density, direction, cacheSize = 8)
             TxtPageEngine(engineLength, size.height, controller::range) { text ->
-                engineMeasurer.measure(AnnotatedString(text), style, constraints = Constraints(maxWidth = size.width))
+                engineMeasurer.measure(AnnotatedString(text), layoutStyle, constraints = Constraints(maxWidth = size.width))
             }
         } else {
             null
@@ -147,7 +138,9 @@ fun TxtPageContent(
         }
     }
 
-    LaunchedEffect(key) { controller.beginReflow() }
+    LaunchedEffect(key) {
+        if (size.width > 0 && size.height > 0) controller.beginReflow()
+    }
     val generation = state.restoreGeneration
     val cached = remember(engine, generation, state.targetOffset, state.cache.committedLength, prefetchTick) {
         val active = engine ?: return@remember null
@@ -212,8 +205,8 @@ fun TxtPageContent(
     }
 
     var measuredGeneration by remember(engine) { mutableIntStateOf(-1) }
-    var lastVerifiedPage by remember(engine, style) { mutableStateOf<TxtMeasuredPage?>(null) }
-    LaunchedEffect(engine, style, page, generation, state.phase) {
+    var lastVerifiedPage by remember(engine, layoutStyle) { mutableStateOf<TxtMeasuredPage?>(null) }
+    LaunchedEffect(engine, layoutStyle, page, generation, state.phase) {
         if (page != null && lastVerifiedPage == page &&
             state.phase in setOf(TxtReaderPhase.RESTORING, TxtReaderPhase.REFLOWING)
         ) {
@@ -384,27 +377,31 @@ fun TxtPageContent(
                             }
                         },
                 ) {
-                    androidx.compose.foundation.text.selection.SelectionContainer(modifier = selectionModifier) {
-                        Text(
-                            highlightedText,
-                            style = style,
-                            maxLines = displayed.lines,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(overflowScroll)
-                                .testTag("reader_page"),
-                            onTextLayout = { actual ->
-                                if (latestEngine !== prepared.engine || controller.state.value.restoreGeneration != prepared.generation) return@Text
-                                if (actual.lineCount == displayed.lines &&
-                                    actual.getLineEnd(actual.lineCount - 1, visibleEnd = false) == displayed.text.length
-                                ) {
-                                    lastVerifiedPage = displayed
-                                    measuredGeneration = prepared.generation
-                                } else {
-                                    controller.restoreFailed()
-                                }
-                            },
-                        )
+                    key(engine) {
+                        androidx.compose.foundation.text.selection.SelectionContainer(modifier = selectionModifier) {
+                            Text(
+                                highlightedText,
+                                style = style,
+                                maxLines = displayed.lines,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(overflowScroll)
+                                    .testTag("reader_page"),
+                                onTextLayout = { actual ->
+                                    if (latestEngine !== prepared.engine) return@Text
+                                    if (actual.lineCount == displayed.lines &&
+                                        actual.getLineEnd(actual.lineCount - 1, visibleEnd = false) == displayed.text.length
+                                    ) {
+                                        lastVerifiedPage = displayed
+                                        if (controller.state.value.restoreGeneration == prepared.generation) {
+                                            measuredGeneration = prepared.generation
+                                        }
+                                    } else if (controller.state.value.restoreGeneration == prepared.generation) {
+                                        controller.restoreFailed()
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -415,9 +412,9 @@ fun TxtPageContent(
                     val raw = dragOffsetPx()
                     if (abs(raw) <= 0.5f) return@Canvas
                     if (raw < 0f && nextPage != null && nextLayout != null) {
-                        drawCachedPage(nextPage, nextLayout, backgroundColor, size.width + raw)
+                        drawCachedPage(nextPage, nextLayout, style.color, backgroundColor, size.width + raw)
                     } else if (raw > 0f && prevPage != null && prevLayout != null) {
-                        drawCachedPage(prevPage, prevLayout, backgroundColor, -size.width + raw)
+                        drawCachedPage(prevPage, prevLayout, style.color, backgroundColor, -size.width + raw)
                     }
                 }
             }
@@ -426,10 +423,11 @@ fun TxtPageContent(
             activeSlide?.let { slide ->
                 Canvas(Modifier.fillMaxSize()) {
                     val offset = slideOffset.value
-                    drawCachedPage(slide.outgoing, slide.outgoingLayout, backgroundColor, offset)
+                    drawCachedPage(slide.outgoing, slide.outgoingLayout, style.color, backgroundColor, offset)
                     drawCachedPage(
                         slide.incoming,
                         slide.incomingLayout,
+                        style.color,
                         backgroundColor,
                         offset + slide.direction * size.width,
                     )

@@ -545,6 +545,81 @@ class TxtReaderControllerTest {
         } finally { reader.close() }
     }
 
+    @Test fun nonLayoutSettingsSaveKeepsReadyWithoutReflowWhileLayoutChangeReflows() = runBlocking {
+        val data = fixture()
+        val memory = MemoryProgress()
+        var currentGlobal = org.bookreader.mobile.settings.ReaderSettings()
+        var currentBook = org.bookreader.mobile.settings.BookReaderPreferences()
+        val settings = object : ReaderSettingsAccess {
+            override suspend fun load(bookId: String) = org.bookreader.mobile.settings.ReaderSettingsRead.Ready(
+                org.bookreader.mobile.settings.LoadedReaderSettings(
+                    bookId = bookId,
+                    global = currentGlobal,
+                    book = currentBook,
+                    rows = org.bookreader.mobile.database.ReaderSettingsRows(null, null),
+                ),
+            )
+
+            override suspend fun save(
+                expected: org.bookreader.mobile.settings.LoadedReaderSettings,
+                global: org.bookreader.mobile.settings.ReaderSettings,
+                book: org.bookreader.mobile.settings.BookReaderPreferences,
+            ): org.bookreader.mobile.settings.ReaderSettingsWrite {
+                currentGlobal = global
+                currentBook = book
+                return org.bookreader.mobile.settings.ReaderSettingsWrite.SAVED
+            }
+        }
+        val owner = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val active = TxtReaderController(data.second, data.first, temporary.newFolder(), memory, owner, settings)
+        try {
+            active.restored(await(active, TxtReaderPhase.RESTORING).restoreGeneration)
+            await(active, TxtReaderPhase.READY)
+            active.visibleAnchor(30L, true)
+            active.flush()
+            val savedBefore = memory.events.last()
+            val readyGeneration = active.state.value.restoreGeneration
+
+            // Non-layout settings (theme, transition, settings gesture, window flags/brightness) must stay READY.
+            val nonLayout = currentGlobal.copy(
+                theme = org.bookreader.mobile.settings.ReaderTheme.SEPIA,
+                pageTransition = org.bookreader.mobile.settings.PageTransition.SLIDE,
+                settingsGesture = org.bookreader.mobile.settings.ReaderSettingsGesture.LONG_PRESS,
+                window = org.bookreader.mobile.settings.ReaderWindowOptions(
+                    brightness = 0.6f,
+                    keepScreenOn = true,
+                    lockRotation = true,
+                    fullscreen = true,
+                ),
+            )
+            active.saveSettings(nonLayout, currentBook)
+            withTimeout(5_000) {
+                active.state.first { !it.settingsSaving && it.settings == nonLayout }
+            }
+            assertEquals(TxtReaderPhase.READY, active.state.value.phase)
+            assertEquals(readyGeneration, active.state.value.restoreGeneration)
+            assertEquals(30L, active.state.value.stableOffset)
+            assertEquals(savedBefore, memory.events.last())
+
+            // Layout-affecting setting must enter REFLOWING, preserve stableOffset, and bump restoreGeneration.
+            val layoutChanged = nonLayout.copy(fontSizeSp = 22f, marginDp = 24)
+            active.saveSettings(layoutChanged, currentBook)
+            val reflowing = withTimeout(5_000) {
+                active.state.first { !it.settingsSaving && it.settings == layoutChanged && it.phase == TxtReaderPhase.REFLOWING }
+            }
+            assertEquals(readyGeneration + 1, reflowing.restoreGeneration)
+            assertEquals(30L, reflowing.targetOffset)
+            assertEquals(30L, reflowing.stableOffset)
+            active.restored(reflowing.restoreGeneration)
+            await(active, TxtReaderPhase.READY)
+            active.flush()
+            assertEquals(savedBefore, memory.events.last())
+        } finally {
+            active.close()
+            owner.cancel()
+        }
+    }
+
     private suspend fun await(controller: TxtReaderController, phase: TxtReaderPhase): TxtReaderState =
         withTimeout(10_000) { controller.state.first { it.phase == phase &&
             (phase != TxtReaderPhase.RESTORING || it.cache.complete) } }

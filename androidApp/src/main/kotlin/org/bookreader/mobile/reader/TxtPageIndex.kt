@@ -245,8 +245,9 @@ fun txtPageLabel(controller: TxtReaderController, state: TxtReaderState, style: 
             direction.name,
         )
     }
+    val layoutStyle = remember(style) { style.copy(color = androidx.compose.ui.graphics.Color.Unspecified) }
     val result by produceState<Pair<TxtPageIndex?, Boolean>>(null to false, controller,
-        listOf(length, style, viewport, density, direction, font, cacheKey)) {
+        listOf(length, layoutStyle, viewport, density, direction, font, cacheKey)) {
         withContext(Dispatchers.Main.immediate) {
             value = null to false
             if (length == 0L || viewport.width <= 0 || viewport.height <= 0) return@withContext
@@ -267,7 +268,7 @@ fun txtPageLabel(controller: TxtReaderController, state: TxtReaderState, style: 
                         val measurer = TextMeasurer(resolver, density, direction, cacheSize = 0)
                         val reader = BoundedTxtWindowReader(length, controller::rangeForIndex)
                         val engine = TxtPageEngine(length, viewport.height, reader::read) { text ->
-                            measurer.measure(AnnotatedString(text), style, constraints = Constraints(maxWidth = viewport.width))
+                            measurer.measure(AnnotatedString(text), layoutStyle, constraints = Constraints(maxWidth = viewport.width))
                         }
                         TxtPageIndex.build(length) { engine.nextRange(it).end }
                     }
