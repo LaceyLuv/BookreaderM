@@ -2,6 +2,13 @@ package org.bookreader.mobile.epub
 
 import android.content.ComponentName
 import android.content.Intent
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewConfiguration
+import android.webkit.WebView
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -213,6 +220,95 @@ class EpubReaderFlowTest {
         assertEquals(generation, active.progress.state.value.generation)
     }
 
+    @Test fun longPressOnEpubWhitespaceOpensSettingsAndSideTapStillTurnsPage() {
+        send("epub-product")
+        waitFor("epub_ready")
+        val active = reader()
+        compose.readerControl("epub_settings").performClick()
+        compose.onNodeWithTag("reader_mode_PAGES").performScrollTo().performClick()
+        compose.advancedReaderSetting("reader_settings_gesture_LONG_PRESS").performClick()
+        compose.onNodeWithTag("reader_settings_apply").performClick()
+        compose.waitUntil(30_000) {
+            val state = active.state.value
+            !state.settingsSaving && !state.settingsError &&
+                state.settings.settingsGesture == org.bookreader.mobile.settings.ReaderSettingsGesture.LONG_PRESS &&
+                state.settings.readingMode == org.bookreader.mobile.settings.TxtReadingMode.PAGES &&
+                active.progress.state.value.phase == org.bookreader.mobile.reader.ArchiveReaderPhase.READY
+        }
+        waitFor("epub_ready")
+        if (compose.onAllNodesWithTag("epub_chrome").fetchSemanticsNodes().isNotEmpty()) {
+            compose.readerControl("epub_hide").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("epub_chrome").fetchSemanticsNodes().isEmpty() }
+        }
+        val anchor = active.progress.state.value.accepted
+        val generation = active.progress.state.value.generation
+        holdChapterWhitespace()
+        waitFor("reader_settings_dialog")
+        assertEquals(anchor, active.progress.state.value.accepted)
+        assertEquals(generation, active.progress.state.value.generation)
+        compose.onNodeWithTag("reader_settings_close").performClick()
+        compose.waitForIdle()
+        compose.tapReader("epub", .9f)
+        compose.waitUntil(20_000) {
+            val next = active.progress.state.value.accepted
+            next != null && next != anchor && saved(active.book) == next
+        }
+        compose.onNodeWithTag("reader_settings_dialog").assertDoesNotExist()
+    }
+
+    private fun webViews(view: View): List<WebView> = when (view) {
+        is WebView -> listOf(view)
+        is ViewGroup -> (0 until view.childCount).flatMap { webViews(view.getChildAt(it)) }
+        else -> emptyList()
+    }
+
+    private fun holdChapterWhitespace() {
+        // Pick space between rendered lines in the generated chapter, away from system edges.
+        val point = org.json.JSONArray(evaluateLoadedChapter(compose.activityRule.scenario, "one", """
+            (() => {
+                const range = document.createRange();
+                const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                const boxes = [];
+                while (nodes.nextNode()) {
+                    range.selectNodeContents(nodes.currentNode);
+                    for (const r of Array.from(range.getClientRects())) {
+                        if (r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth) boxes.push(r);
+                    }
+                }
+                if (!boxes.length) return null;
+                for (let y = innerHeight * .12; y < innerHeight * .85; y += 4) {
+                    for (const u of [.8, .2, .5]) {
+                        const x = u * innerWidth;
+                        const el = document.elementFromPoint(x, y);
+                        if (!el || el.closest('a,img,button')) continue;
+                        if (!boxes.some(r => x >= r.left - 6 && x <= r.right + 6 &&
+                            y >= r.top - 6 && y <= r.bottom + 6)) return [u, y / innerHeight];
+                    }
+                }
+                return null;
+            })()
+        """.trimIndent()))
+        val screen = compose.runOnIdle {
+            val page = webViews(compose.activity.window.decorView).first {
+                it.isShown && it.isAttachedToWindow && it.url?.endsWith("/one.xhtml") == true
+            }
+            val origin = IntArray(2)
+            page.getLocationOnScreen(origin)
+            androidx.compose.ui.geometry.Offset(origin[0] + point.getDouble(0).toFloat() * page.width,
+                origin[1] + point.getDouble(1).toFloat() * page.height)
+        }
+        val start = SystemClock.uptimeMillis()
+        fun inject(action: Int) {
+            val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, screen.x, screen.y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true)) }
+            finally { event.recycle() }
+        }
+        inject(MotionEvent.ACTION_DOWN)
+        try { SystemClock.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 100L) }
+        finally { inject(MotionEvent.ACTION_UP) }
+    }
+
     @Test fun centerTogglesOverlayWithoutReflowAndSideTapsTurnRealEpubPages() {
         send("epub-product"); waitFor("epub_ready")
         val active = reader()
@@ -388,11 +484,6 @@ class EpubReaderFlowTest {
             val wrapper = activity.supportFragmentManager.fragments.filterIsInstance<EpubHostFragment>().single()
             val navigator = wrapper.childFragmentManager.fragments.filterIsInstance<org.readium.r2.navigator.epub.EpubNavigatorFragment>().single()
             observation.put("actual", navigator.currentLocator.value.toJSON())
-            fun webViews(view: android.view.View): List<android.webkit.WebView> = when (view) {
-                is android.webkit.WebView -> listOf(view)
-                is android.view.ViewGroup -> (0 until view.childCount).flatMap { webViews(view.getChildAt(it)) }
-                else -> emptyList()
-            }
             val web = webViews(activity.window.decorView).firstOrNull { it.isShown && it.url?.contains("/two.xhtml") == true }
             if (web == null) {
                 observation.put("viewportUnavailable", true)

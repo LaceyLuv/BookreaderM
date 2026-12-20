@@ -9,6 +9,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -54,6 +55,48 @@ class ReaderGestureSurfaceTest {
         compose.onNodeWithTag("body").performTouchInput { longClick(center) }
         compose.mainClock.advanceTimeBy(500)
         compose.runOnIdle { assertTrue(hit.blocked); assertEquals(1, opens) }
+    }
+
+    @Test fun shortLineTrailingSpaceOpensSettings() = checkTextHold(expectBlocked = false) {
+        Offset((it.getLineRight(0) + it.size.width) / 2f, it.getBoundingBox(0).center.y)
+    }
+
+    @Test fun emptyLineOpensSettings() = checkTextHold(expectBlocked = false) {
+        Offset(it.size.width / 2f, (it.getLineTop(1) + it.getLineBottom(1)) / 2f)
+    }
+
+    @Test fun spaceBelowLastLineOpensSettings() = checkTextHold(expectBlocked = false) {
+        Offset(it.size.width / 2f, (it.getLineBottom(it.lineCount - 1) + it.size.height) / 2f)
+    }
+
+    @Test fun visibleGlyphKeepsSelectionPriority() = checkTextHold(expectBlocked = true) {
+        it.getBoundingBox(0).center
+    }
+
+    private fun checkTextHold(expectBlocked: Boolean, position: (TextLayoutResult) -> Offset) {
+        val hit = ReaderTextHit()
+        var layout: TextLayoutResult? = null
+        var opens = 0
+        var taps = 0
+        compose.setContent {
+            Box(Modifier.fillMaxSize().readerGestures(
+                true, true, { taps++ }, {}, {},
+                onLongPress = { opens++ }, enableDoubleTap = false, enableLongPress = true,
+                onTouchStart = { hit.blocked = false }, isLongPressBlocked = { hit.blocked },
+            )) {
+                SelectionContainer(modifier = Modifier.trackReaderText(hit) { layout }) {
+                    Text("본문\n\n다음 줄", Modifier.fillMaxSize().testTag("body"), onTextLayout = { layout = it })
+                }
+            }
+        }
+        val point = compose.runOnIdle { position(requireNotNull(layout)) }
+        compose.onNodeWithTag("body").performTouchInput { longClick(point) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle {
+            assertEquals(expectBlocked, hit.blocked)
+            assertEquals(if (expectBlocked) 0 else 1, opens)
+            assertEquals(0, taps)
+        }
     }
 
     @Test fun repeatedSideAndCenterTapsUseCurrentCallbacksIncludingOuterEdge() {
