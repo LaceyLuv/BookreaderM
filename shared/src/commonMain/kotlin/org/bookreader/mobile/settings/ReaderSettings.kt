@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 @Serializable enum class TxtReadingMode { SCROLL, PAGES }
+@Serializable enum class ReaderSettingsGesture { DOUBLE_TAP, LONG_PRESS }
 @Serializable enum class ComicDirection { LTR, RTL }
 @Serializable enum class ComicFit { WIDTH, HEIGHT, CONTAIN }
 @Serializable enum class ReaderFont { SANS, SERIF, NANUM_GOTHIC, NANUM_MYEONGJO }
@@ -39,6 +40,7 @@ data class ReaderSettings(
     val customFontId: String? = null,
     val fontWeight: ReaderFontWeight = ReaderFontWeight.NORMAL,
     val fontWeightValue: Int? = null,
+    val settingsGesture: ReaderSettingsGesture = ReaderSettingsGesture.DOUBLE_TAP,
 ) {
     init {
         require(customFontId == null || customFontId.matches(Regex("[0-9a-f]{64}")))

@@ -10,9 +10,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import org.bookreader.mobile.backup.AndroidReadingBackup
+import org.bookreader.mobile.ui.AndroidOnboardingStore
 import org.bookreader.mobile.ui.AndroidThemeStore
 import org.bookreader.mobile.ui.AppViewModel
 import org.bookreader.mobile.ui.BookReaderApp
+import org.bookreader.mobile.ui.androidGlobalReaderSettingsAccess
 import org.bookreader.mobile.ui.androidLibrarySessionFactory
 import org.bookreader.mobile.ui.androidReaderFactory
 import org.bookreader.mobile.ui.AndroidBookManagement
@@ -35,16 +37,19 @@ class MainActivity : FragmentActivity() {
     override val defaultViewModelProviderFactory: ViewModelProvider.Factory get() = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 require(modelClass.isAssignableFrom(AppViewModel::class.java))
+                val appSettings = getSharedPreferences("app_settings", MODE_PRIVATE)
                 @Suppress("UNCHECKED_CAST")
                 return AppViewModel(
                     sessions = androidLibrarySessionFactory(applicationContext),
-                    themes = AndroidThemeStore(getSharedPreferences("app_settings", MODE_PRIVATE)),
+                    themes = AndroidThemeStore(appSettings),
                     management = AndroidBookManagement(applicationContext),
                     readerFactory = androidReaderFactory(applicationContext),
                     epubFactory = org.bookreader.mobile.ui.androidEpubReaderFactory(applicationContext),
                     comicFactory = org.bookreader.mobile.ui.androidComicReaderFactory(applicationContext),
                     artwork = org.bookreader.mobile.library.AndroidLibraryArtwork(applicationContext),
                     backups = AndroidReadingBackup(applicationContext),
+                    onboardingStore = AndroidOnboardingStore(appSettings),
+                    globalReaderSettings = androidGlobalReaderSettingsAccess(applicationContext),
                 ) as T
             }
         }

@@ -27,14 +27,39 @@ import org.bookreader.mobile.repository.BookRepository
 import org.bookreader.mobile.repository.LibraryErrorCode
 import org.bookreader.mobile.repository.LibraryState
 import org.bookreader.mobile.library.*
+import org.bookreader.mobile.settings.GlobalReaderSettingsRead
+import org.bookreader.mobile.settings.LoadedGlobalReaderSettings
+import org.bookreader.mobile.settings.ReaderSettings
+import org.bookreader.mobile.settings.ReaderSettingsGesture
+import org.bookreader.mobile.settings.ReaderSettingsWrite
+import org.bookreader.mobile.settings.TxtReadingMode
 
 enum class AppTab { LIBRARY, SEARCH, SETTINGS }
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
+enum class OnboardingStep { READING_MODE, SETTINGS_GESTURE }
 
 interface ThemeStore {
     fun read(): Result<ThemeMode>
     fun write(mode: ThemeMode): Result<Unit>
 }
+
+interface OnboardingStore {
+    fun isCompleted(): Result<Boolean>
+    fun markCompleted(): Result<Unit>
+}
+
+interface GlobalReaderSettingsAccess {
+    suspend fun loadGlobal(): GlobalReaderSettingsRead
+    suspend fun saveGlobal(expected: LoadedGlobalReaderSettings, global: ReaderSettings): ReaderSettingsWrite
+}
+
+data class OnboardingUiState(
+    val step: OnboardingStep = OnboardingStep.READING_MODE,
+    val readingMode: TxtReadingMode = TxtReadingMode.SCROLL,
+    val settingsGesture: ReaderSettingsGesture = ReaderSettingsGesture.DOUBLE_TAP,
+    val saving: Boolean = false,
+    val error: String? = null,
+)
 
 /** A scoped repository lease; the factory decides whether close releases an owned or borrowed handle. */
 class LibrarySession(val repository: BookRepository, val close: () -> Unit) {
@@ -71,6 +96,10 @@ data class AppUiState(
     val coverSelectionVersion: Long = 0,
     val shelvesVisible: Boolean = false,
     val batch: BatchImportUi? = null,
+    val onboarding: OnboardingUiState? = null,
+    val globalReaderSettings: ReaderSettings = ReaderSettings(),
+    val globalReaderSettingsError: Boolean = false,
+    val globalReaderSettingsSaving: Boolean = false,
 )
 
 class AppViewModel(
@@ -83,11 +112,14 @@ class AppViewModel(
     private val epubFactory: ((Book, CoroutineScope) -> org.bookreader.mobile.epub.EpubReaderController)? = null,
     private val artwork: LibraryArtwork? = null,
     backups: AndroidReadingBackup? = null,
+    private val onboardingStore: OnboardingStore? = null,
+    private val globalReaderSettings: GlobalReaderSettingsAccess? = null,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(AppUiState())
     val state: StateFlow<AppUiState> = mutableState.asStateFlow()
     private var libraryJob: Job? = null
     private val themeMutex = Mutex()
+    private val globalSettingsMutex = Mutex()
     private var importJob: Job? = null
     private var encodingJob: Job? = null
     private val pendingInterpretations = mutableSetOf<String>()
@@ -102,6 +134,45 @@ class AppViewModel(
                 val stored = withContext(ioDispatcher) { themes.read() }
                 mutableState.update {
                     it.copy(theme = stored.getOrDefault(ThemeMode.SYSTEM), themeError = stored.isFailure)
+                }
+            }
+        }
+        viewModelScope.launch {
+            globalSettingsMutex.withLock {
+                var loadedGlobal = ReaderSettings()
+                if (globalReaderSettings != null) {
+                    val read = try {
+                        withContext(ioDispatcher) { globalReaderSettings.loadGlobal() }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        GlobalReaderSettingsRead.Error
+                    }
+                    when (read) {
+                        is GlobalReaderSettingsRead.Ready -> {
+                            loadedGlobal = read.value.global
+                            mutableState.update {
+                                it.copy(globalReaderSettings = loadedGlobal, globalReaderSettingsError = false)
+                            }
+                        }
+                        GlobalReaderSettingsRead.Error -> {
+                            mutableState.update { it.copy(globalReaderSettingsError = true) }
+                        }
+                    }
+                }
+                if (onboardingStore != null) {
+                    val completed = withContext(ioDispatcher) { onboardingStore.isCompleted() }
+                    if (completed.getOrNull() == false) {
+                        mutableState.update {
+                            it.copy(
+                                onboarding = OnboardingUiState(
+                                    step = OnboardingStep.READING_MODE,
+                                    readingMode = loadedGlobal.readingMode,
+                                    settingsGesture = loadedGlobal.settingsGesture,
+                                ),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -142,7 +213,8 @@ class AppViewModel(
             screen.importing is ImportUiState.SelectEncoding || screen.importing is ImportUiState.ConfirmShare ||
             pendingDeletions.isNotEmpty() || pendingInterpretations.isNotEmpty() || catalogWrites.isLocked ||
             screen.editorSaving || screen.coverLoading || screen.reader != null || screen.epubReader != null ||
-            screen.comicReader != null || readerMutex.isLocked
+            screen.comicReader != null || readerMutex.isLocked ||
+            screen.onboarding != null || screen.globalReaderSettingsSaving || globalSettingsMutex.isLocked
         ) {
             mutableState.update { it.copy(notice = "진행 중인 책 작업이 끝난 뒤 백업을 열어 주세요.") }
             return
@@ -165,6 +237,195 @@ class AppViewModel(
                     if (saved.isSuccess) it.copy(theme = mode, themeError = false)
                     else it.copy(themeError = true)
                 }
+            }
+        }
+    }
+
+    fun selectOnboardingReadingMode(mode: TxtReadingMode) {
+        mutableState.update { value ->
+            val current = value.onboarding ?: return@update value
+            if (current.saving) return@update value
+            value.copy(onboarding = current.copy(readingMode = mode, error = null))
+        }
+    }
+
+    fun advanceOnboardingStep() {
+        mutableState.update { value ->
+            val current = value.onboarding ?: return@update value
+            if (current.saving || current.step != OnboardingStep.READING_MODE) return@update value
+            value.copy(onboarding = current.copy(step = OnboardingStep.SETTINGS_GESTURE, error = null))
+        }
+    }
+
+    fun backOnboardingStep() {
+        mutableState.update { value ->
+            val current = value.onboarding ?: return@update value
+            if (current.saving || current.step != OnboardingStep.SETTINGS_GESTURE) return@update value
+            value.copy(onboarding = current.copy(step = OnboardingStep.READING_MODE, error = null))
+        }
+    }
+
+    fun selectOnboardingSettingsGesture(gesture: ReaderSettingsGesture) {
+        mutableState.update { value ->
+            val current = value.onboarding ?: return@update value
+            if (current.saving) return@update value
+            value.copy(onboarding = current.copy(settingsGesture = gesture, error = null))
+        }
+    }
+
+    fun completeOnboarding() {
+        val initial = state.value.onboarding ?: return
+        if (initial.saving) return
+        mutableState.update { it.copy(onboarding = initial.copy(saving = true, error = null)) }
+        viewModelScope.launch {
+            globalSettingsMutex.withLock {
+                val current = state.value.onboarding ?: return@withLock
+                if (globalReaderSettings != null) {
+                    val read = try {
+                        withContext(ioDispatcher) { globalReaderSettings.loadGlobal() }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        GlobalReaderSettingsRead.Error
+                    }
+                    val loaded = (read as? GlobalReaderSettingsRead.Ready)?.value
+                    if (loaded == null) {
+                        mutableState.update {
+                            it.copy(
+                                onboarding = current.copy(
+                                    saving = false,
+                                    error = "기존 설정을 읽지 못했습니다. 기존 설정은 유지됩니다. 다시 시도해 주세요.",
+                                ),
+                                globalReaderSettingsError = true,
+                            )
+                        }
+                        return@withLock
+                    }
+                    val updated = loaded.global.copy(
+                        readingMode = current.readingMode,
+                        settingsGesture = current.settingsGesture,
+                    )
+                    val write = try {
+                        withContext(ioDispatcher) { globalReaderSettings.saveGlobal(loaded, updated) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        ReaderSettingsWrite.ERROR
+                    }
+                    if (write != ReaderSettingsWrite.SAVED) {
+                        mutableState.update {
+                            it.copy(
+                                onboarding = current.copy(
+                                    saving = false,
+                                    error = "설정을 저장하지 못했습니다. 기존 설정은 유지됩니다. 다시 시도해 주세요.",
+                                ),
+                                globalReaderSettingsError = true,
+                            )
+                        }
+                        return@withLock
+                    }
+                    mutableState.update {
+                        it.copy(globalReaderSettings = updated, globalReaderSettingsError = false)
+                    }
+                }
+                if (onboardingStore != null) {
+                    val marked = withContext(ioDispatcher) { onboardingStore.markCompleted() }
+                    if (marked.isFailure) {
+                        mutableState.update {
+                            it.copy(
+                                onboarding = current.copy(
+                                    saving = false,
+                                    error = "초기 설정 완료 상태를 저장하지 못했습니다. 다시 시도해 주세요.",
+                                ),
+                            )
+                        }
+                        return@withLock
+                    }
+                }
+                mutableState.update { it.copy(onboarding = null) }
+            }
+        }
+    }
+
+    fun updateGlobalReadingMode(mode: TxtReadingMode) = updateGlobalReaderSettings { it.copy(readingMode = mode) }
+
+    fun updateGlobalSettingsGesture(gesture: ReaderSettingsGesture) = updateGlobalReaderSettings {
+        it.copy(settingsGesture = gesture)
+    }
+
+    fun retryGlobalReaderSettings() {
+        val access = globalReaderSettings ?: return
+        viewModelScope.launch {
+            globalSettingsMutex.withLock {
+                refreshGlobalReaderSettingsLocked(access)
+            }
+        }
+    }
+
+    private fun updateGlobalReaderSettings(transform: (ReaderSettings) -> ReaderSettings) {
+        if (backupOpen) return
+        val access = globalReaderSettings ?: return
+        viewModelScope.launch {
+            globalSettingsMutex.withLock {
+                mutableState.update { it.copy(globalReaderSettingsSaving = true) }
+                try {
+                    val read = try {
+                        withContext(ioDispatcher) { access.loadGlobal() }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        GlobalReaderSettingsRead.Error
+                    }
+                    val loaded = (read as? GlobalReaderSettingsRead.Ready)?.value
+                    if (loaded == null) {
+                        mutableState.update { it.copy(globalReaderSettingsError = true) }
+                        return@withLock
+                    }
+                    val updated = transform(loaded.global)
+                    val write = try {
+                        withContext(ioDispatcher) { access.saveGlobal(loaded, updated) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        ReaderSettingsWrite.ERROR
+                    }
+                    mutableState.update {
+                        if (write == ReaderSettingsWrite.SAVED) {
+                            it.copy(globalReaderSettings = updated, globalReaderSettingsError = false)
+                        } else {
+                            it.copy(globalReaderSettingsError = true)
+                        }
+                    }
+                } finally {
+                    mutableState.update { it.copy(globalReaderSettingsSaving = false) }
+                }
+            }
+        }
+    }
+
+    private suspend fun refreshGlobalReaderSettingsLocked(access: GlobalReaderSettingsAccess) {
+        val read = try {
+            withContext(ioDispatcher) { access.loadGlobal() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            GlobalReaderSettingsRead.Error
+        }
+        when (read) {
+            is GlobalReaderSettingsRead.Ready -> mutableState.update {
+                it.copy(globalReaderSettings = read.value.global, globalReaderSettingsError = false)
+            }
+            GlobalReaderSettingsRead.Error -> mutableState.update {
+                it.copy(globalReaderSettingsError = true)
+            }
+        }
+    }
+
+    private fun refreshGlobalReaderSettings() {
+        val access = globalReaderSettings ?: return
+        viewModelScope.launch {
+            globalSettingsMutex.withLock {
+                refreshGlobalReaderSettingsLocked(access)
             }
         }
     }
@@ -653,7 +914,12 @@ class AppViewModel(
         }
         refreshLibrary()
     }
-    private fun refreshLibrary() { libraryJob?.cancel(); libraryJob = null; loadLibrary(showLoading = false) }
+    private fun refreshLibrary() {
+        libraryJob?.cancel()
+        libraryJob = null
+        loadLibrary(showLoading = false)
+        refreshGlobalReaderSettings()
+    }
     fun dismissNotice() { mutableState.update { it.copy(notice = null) } }
 }
 
