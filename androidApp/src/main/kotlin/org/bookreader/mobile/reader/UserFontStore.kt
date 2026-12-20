@@ -66,11 +66,8 @@ class UserFontStore(context: Context) {
                             val digest = MessageDigest.getInstance("SHA-256")
                             val asset = requireNotNull(app.contentResolver.openAssetFileDescriptor(uri, "r", signal)) { "글꼴 파일을 열 수 없습니다." }
                             asset.use { descriptor ->
-                                val input = descriptor.createInputStream()
-                                val closer = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
-                                    try { awaitCancellation() } finally { runCatching { input.close() }; runCatching { descriptor.close() } }
-                                }
-                                try { input.use {
+                                // Cancellation signals the provider. The reader alone releases the descriptor.
+                                descriptor.createInputStream().use { input ->
                                     FileOutputStream(file).use { output ->
                                         val buffer = ByteArray(64 * 1024)
                                         var copied = 0L
@@ -88,7 +85,7 @@ class UserFontStore(context: Context) {
                                         }
                                         output.fd.sync()
                                     }
-                                } } finally { closer.cancel() }
+                                }
                             }
                             FontFilePolicy.validate(file)
                             requireNotNull(Typeface.Builder(file).build()) { "이 기기에서 사용할 수 없는 글꼴입니다." }

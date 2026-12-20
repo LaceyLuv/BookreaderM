@@ -10,6 +10,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -71,7 +72,9 @@ class ManagedImportAndroidTest {
                 File(target.filesDir, "managed/imports").listFiles().orEmpty().any { it.extension == "part" && it.length() > 0 }
             }
             val copied = android.text.format.Formatter.formatShortFileSize(target, "부분 본문\n".toByteArray().size.toLong())
-            compose.onNodeWithText("$copied · 전체 크기 확인 중").assertIsDisplayed()
+            val progress = compose.onNodeWithText("$copied · 전체 크기 확인 중")
+            compose.waitUntil(10_000) { progress.isDisplayed() }
+            progress.assertIsDisplayed()
             compose.onNodeWithTag("cancel_import").performClick()
             waitFor("import_error")
             assertEquals(initial, books().map { it.id })
@@ -315,6 +318,24 @@ class ManagedImportAndroidTest {
                 files.promote(stage, final)
                 assertTrue(!stagedFile.exists())
                 assertEquals("new fixture", finalFile.readText())
+
+                // Recovery can revisit a staging path after the move has emptied imports.
+                files.remove(stage)
+                val imports = File(root, "imports")
+                assertTrue(imports.isDirectory)
+                files.remove(final)
+                assertTrue(File(root, "books").isDirectory)
+                assertTrue(!finalFile.parentFile!!.exists())
+
+                // Removing a real .part must also leave imports usable without mkdirs.
+                stagedFile.writeText("abandoned fixture")
+                files.remove(stage)
+                assertTrue(!stagedFile.exists())
+                assertTrue(imports.isDirectory)
+                stagedFile.writeText("next fixture")
+                files.promote(stage, final)
+                assertEquals("next fixture", finalFile.readText())
+                assertTrue(imports.isDirectory)
             } finally { files.remove(stage); files.remove(final) }
         }
     }
