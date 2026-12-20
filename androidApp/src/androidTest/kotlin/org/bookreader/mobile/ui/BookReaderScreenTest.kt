@@ -16,6 +16,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.assertIsNotEnabled
+import org.bookreader.mobile.settings.ReaderSettingsGesture
+import org.bookreader.mobile.settings.TxtReadingMode
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollTo
 import org.bookreader.mobile.library.*
@@ -29,6 +34,49 @@ import org.junit.Test
 /** Compose semantics/device checks; not a process-death or Room smoke test. */
 class BookReaderScreenTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun onboardingAndGlobalSettingsExposeBothChoices() {
+        val state = mutableStateOf(AppUiState(onboarding = OnboardingUiState()))
+        fun change(transform: (OnboardingUiState) -> OnboardingUiState) {
+            state.value = state.value.copy(onboarding = transform(requireNotNull(state.value.onboarding)))
+        }
+        compose.setContent {
+            BookReaderScreen(state.value, { state.value = state.value.copy(tab = it) }, {}, {}, {},
+                onboardingActions = OnboardingActions(
+                    selectMode = { mode -> change { it.copy(readingMode = mode) } },
+                    selectGesture = { gesture -> change { it.copy(settingsGesture = gesture) } },
+                    next = { change { it.copy(step = OnboardingStep.SETTINGS_GESTURE) } },
+                    back = { change { it.copy(step = OnboardingStep.READING_MODE) } },
+                    complete = { state.value = state.value.copy(onboarding = null) },
+                    updateMode = { mode -> state.value = state.value.copy(
+                        globalReaderSettings = state.value.globalReaderSettings.copy(readingMode = mode)) },
+                    updateGesture = { gesture -> state.value = state.value.copy(
+                        globalReaderSettings = state.value.globalReaderSettings.copy(settingsGesture = gesture)) },
+                ))
+        }
+        fun press(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+        press("onboarding_reading_mode_PAGES")
+        press("onboarding_next")
+        press("onboarding_gesture_LONG_PRESS")
+        press("onboarding_back")
+        compose.onNodeWithTag("onboarding_reading_mode_PAGES").assertIsSelected()
+        press("onboarding_next")
+        compose.onNodeWithTag("onboarding_gesture_LONG_PRESS").assertIsSelected()
+        compose.runOnIdle { change { it.copy(saving = true) } }
+        compose.onNodeWithTag("onboarding_complete").assertIsNotEnabled()
+        compose.runOnIdle { change { it.copy(saving = false, error = "저장 오류") } }
+        compose.onNodeWithText("저장 오류").assertExists()
+        press("onboarding_complete")
+        compose.onNodeWithTag("tab_SETTINGS").performClick()
+        fun choose(tag: String) {
+            compose.onNodeWithTag("settings_content").performScrollToNode(hasTestTag(tag))
+            compose.onNodeWithTag(tag).performClick().assertIsSelected()
+        }
+        choose("settings_reading_mode_PAGES")
+        choose("settings_gesture_LONG_PRESS")
+        assertEquals(TxtReadingMode.PAGES, state.value.globalReaderSettings.readingMode)
+        assertEquals(ReaderSettingsGesture.LONG_PRESS, state.value.globalReaderSettings.settingsGesture)
+    }
 
     @Test fun threeTabsMetadataSearchAndThemeSelectionWork() {
         val state = mutableStateOf(AppUiState(library = LibraryState.Content(listOf(

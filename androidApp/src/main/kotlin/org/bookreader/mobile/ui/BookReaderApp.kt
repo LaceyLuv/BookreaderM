@@ -193,7 +193,17 @@ fun BookReaderApp(model: AppViewModel, onAddTxt: () -> Unit = {}, onChooseCover:
             showShelves = model::showShelves, createShelf = model::createShelf, renameShelf = model::renameShelf,
             deleteShelf = model::deleteShelf, toggleSelected = model::toggleSelected, clearSelection = model::clearSelection,
             classify = model::classifySelection, dismissBatch = model::dismissBatch),
-        onBackup = model.backupController?.let { model::openBackup })
+        onBackup = model.backupController?.let { model::openBackup },
+        onboardingActions = OnboardingActions(
+            selectMode = model::selectOnboardingReadingMode,
+            selectGesture = model::selectOnboardingSettingsGesture,
+            next = model::advanceOnboardingStep,
+            back = model::backOnboardingStep,
+            complete = model::completeOnboarding,
+            updateMode = model::updateGlobalReadingMode,
+            updateGesture = model::updateGlobalSettingsGesture,
+            retry = model::retryGlobalReaderSettings,
+        ))
     }
     model.backupController?.let { controller ->
         MaterialTheme(colorScheme = if (dark) BookReaderDarkColorScheme else BookReaderLightColorScheme) {
@@ -224,6 +234,7 @@ fun BookReaderScreen(
     onDismissNotice: () -> Unit = {},
     libraryActions: LibraryActions = LibraryActions(),
     onBackup: (() -> Unit)? = null,
+    onboardingActions: OnboardingActions = OnboardingActions(),
 ) {
     val dark = state.theme.isDark(isSystemInDarkTheme())
     val listScroll = rememberLazyListState()
@@ -407,7 +418,7 @@ fun BookReaderScreen(
                             gridScroll = gridScroll,
                         )
                     }
-                    AppTab.SETTINGS -> SettingsBodyContent(state, onThemeSelected, onBackup)
+                    AppTab.SETTINGS -> SettingsBodyContent(state, onThemeSelected, onBackup, onboardingActions)
                 }
             }
         }
@@ -428,6 +439,9 @@ fun BookReaderScreen(
                 onDismiss = { onDeleteRequested(null) },
                 onConfirm = onConfirmDelete,
             )
+        }
+        if (state.reader == null && state.epubReader == null && state.comicReader == null) {
+            state.onboarding?.let { FirstLaunchOnboardingDialog(it, onboardingActions) }
         }
         state.encodingChange?.let { change ->
             BookEncodingChangeDialog(

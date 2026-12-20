@@ -117,6 +117,44 @@ class ReaderSettingsRepositoryTest {
         }
     }
 
+    @Test fun globalSettingsRoundTripOnEmptyLibrarySupportsSettingsGestureAndRejectsInvalidOrStaleWrites() = runBlocking {
+        val folder = Files.createTempDirectory("reader-global-settings-")
+        val db = createJvmDatabase(folder.resolve("reader.db"))
+        try {
+            val repository = ReaderSettingsRepository(db)
+            val initial = assertIs<GlobalReaderSettingsRead.Ready>(repository.loadGlobal()).value
+            assertNull(initial.row)
+            assertEquals(TxtReadingMode.SCROLL, initial.global.readingMode)
+            assertEquals(ReaderSettingsGesture.DOUBLE_TAP, initial.global.settingsGesture)
+            assertEquals(ReaderSettingsGesture.DOUBLE_TAP, ReaderSettingsCodec.readGlobal(1, "{}").settingsGesture)
+
+            val updated = initial.global.copy(
+                readingMode = TxtReadingMode.PAGES,
+                settingsGesture = ReaderSettingsGesture.LONG_PRESS,
+                fontSizeSp = 22f,
+            )
+            assertEquals(ReaderSettingsWrite.SAVED, repository.saveGlobal(initial, updated))
+
+            val reloaded = assertIs<GlobalReaderSettingsRead.Ready>(repository.loadGlobal()).value
+            assertEquals(updated, reloaded.global)
+            assertNotNull(reloaded.row)
+
+            // Stale expected row must fail with CONFLICT without overwriting current global settings.
+            assertEquals(ReaderSettingsWrite.CONFLICT, repository.saveGlobal(initial, ReaderSettings()))
+            assertEquals(updated, assertIs<GlobalReaderSettingsRead.Ready>(repository.loadGlobal()).value.global)
+
+            // Invalid settingsGesture fails closed and preserves raw bytes.
+            val bad = ReaderGlobalSettingsEntity(schemaVersion = 1, settingsJson = "{\"settingsGesture\":\"INVALID\"}")
+            db.readerSettingsDao().putGlobal(bad)
+            assertEquals(GlobalReaderSettingsRead.Error, repository.loadGlobal())
+            assertEquals(bad, db.readerSettingsDao().global())
+            assertEquals(ReaderSettingsWrite.CONFLICT, repository.saveGlobal(reloaded, ReaderSettings()))
+        } finally {
+            db.close()
+            Files.walk(folder).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        }
+    }
+
     private fun fixture(block: suspend (BookReaderDatabase) -> Unit) = runBlocking {
         val folder = Files.createTempDirectory("reader-settings-")
         val db = createJvmDatabase(folder.resolve("reader.db"))

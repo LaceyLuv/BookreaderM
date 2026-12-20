@@ -76,7 +76,8 @@ import org.junit.Test
 
 /** Actual import → measured scroll → Room commit → library continue, including cache rebuild. */
 class TxtReaderFlowTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val onboardingRule = org.bookreader.mobile.ui.OnboardingTestSupport()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val target get() = instrumentation.targetContext
     private var initialIds: Set<String>? = null
@@ -1405,6 +1406,37 @@ class TxtReaderFlowTest {
         }
     }
 
+    @Test fun marginHoldOpensSettingsWhileTextHoldPreservesSelectionAndProgress() {
+        val original = runBlocking { observerDatabase.readerSettingsDao().global() }
+        try {
+            sendFixture("reader-pages")
+            waitFor("reader_ready")
+            val active = reader()
+            compose.readerControl("reader_settings").performClick()
+            compose.onNodeWithTag("reader_settings_advanced").performScrollTo().performClick()
+            compose.onNodeWithTag("reader_settings_gesture_LONG_PRESS").performScrollTo().performClick()
+            compose.onNodeWithTag("reader_settings_apply").performClick()
+            compose.waitUntil(15_000) {
+                active.state.value.settings.settingsGesture == org.bookreader.mobile.settings.ReaderSettingsGesture.LONG_PRESS &&
+                    active.state.value.phase == TxtReaderPhase.READY
+            }
+            val anchor = active.state.value.stableOffset
+            if (compose.onAllNodesWithTag("reader_chrome").fetchSemanticsNodes().isNotEmpty()) {
+                compose.readerControl("reader_hide").performClick()
+                compose.waitUntil(5_000) { compose.onAllNodesWithTag("reader_chrome").fetchSemanticsNodes().isEmpty() }
+            }
+            val surface = compose.onNodeWithTag("reader_ready")
+            surface.performTouchInput { longClick(androidx.compose.ui.geometry.Offset(2f, height * .4f)) }
+            waitFor("reader_settings_dialog")
+            assertEquals(anchor, active.state.value.stableOffset)
+            compose.onNodeWithTag("reader_settings_close").performClick()
+            surface.performTouchInput { longClick(center) }
+            compose.mainClock.advanceTimeBy(600)
+            compose.onNodeWithTag("reader_settings_dialog").assertDoesNotExist()
+            assertEquals(anchor, active.state.value.stableOffset)
+        } finally { restoreReaderGlobalSettings(original) }
+    }
+
     @Test fun menuSeekCancellationGesturesAndWindowExitPreserveCanonicalProgress() {
         val originalSettings = runBlocking { observerDatabase.readerSettingsDao().global() }
         val initialBrightness = compose.activity.window.attributes.screenBrightness
@@ -1474,9 +1506,9 @@ class TxtReaderFlowTest {
             compose.onNodeWithTag("reader_ready").performTouchInput {
                 doubleClick(androidx.compose.ui.geometry.Offset(width * .85f, height * .4f))
             }
-            waitFor("reader_seek")
+            waitFor("reader_settings_dialog")
             assertEquals(pageAnchor, active.state.value.stableOffset)
-            compose.onNodeWithTag("reader_menu_close").performClick()
+            compose.onNodeWithTag("reader_settings_close").performClick()
             compose.onNodeWithTag("reader_ready").performTouchInput {
                 click(androidx.compose.ui.geometry.Offset(width * .85f, height * .4f))
             }

@@ -94,10 +94,24 @@ fun EpubReaderScreen(controller: EpubReaderController, onClose: () -> Unit, onRe
                 if (viewport != IntSize.Zero && viewport != it) controller.reflowViewport()
                 viewport = it
             }.testTag(if (ready) "epub_ready" else "epub_loading")) {
-                if (state.opened) key(controller, state.fragmentVersion) { AndroidFragment<EpubHostFragment>(Modifier.fillMaxSize(), onUpdate = { fragment ->
-                    fragment.onCenterTap = { controlsVisible = !controlsVisible }
-                    fragment.touchExploration = exploration
-                }) }
+                if (state.opened) key(controller, state.fragmentVersion) {
+                    var hostFragment by remember { mutableStateOf<EpubHostFragment?>(null) }
+                    LaunchedEffect(hostFragment, exploration, state.settings.settingsGesture) {
+                        hostFragment?.let { fragment ->
+                            fragment.touchExploration = exploration
+                            fragment.settingsGesture = state.settings.settingsGesture
+                        }
+                    }
+                    AndroidFragment<EpubHostFragment>(Modifier.fillMaxSize(), onUpdate = { fragment ->
+                        hostFragment = fragment
+                        fragment.onCenterTap = { controlsVisible = !controlsVisible }
+                        fragment.touchExploration = exploration
+                        fragment.settingsGesture = state.settings.settingsGesture
+                        fragment.onSettingsGesture = {
+                            if (controller.progress.state.value.phase == ArchiveReaderPhase.READY) settings = true
+                        }
+                    })
+                }
                 if (!ready) {
                     ReaderLoadingStateCard(
                         title = "EPUB 본문과 독서 위치를 준비하는 중",

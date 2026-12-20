@@ -11,6 +11,8 @@ import org.bookreader.mobile.repository.DatabaseFailureStage
 import org.bookreader.mobile.repository.failureTypes
 import org.bookreader.mobile.repository.RoomBookRepository
 
+const val INITIAL_SETUP_COMPLETED_KEY = "initial_setup_completed"
+
 class AndroidThemeStore(private val preferences: SharedPreferences) : ThemeStore {
     override fun read(): Result<ThemeMode> = runCatching {
         val stored = preferences.getString("app_theme", null) ?: return@runCatching ThemeMode.SYSTEM
@@ -22,6 +24,30 @@ class AndroidThemeStore(private val preferences: SharedPreferences) : ThemeStore
     @SuppressLint("UseKtx")
     override fun write(mode: ThemeMode): Result<Unit> = runCatching {
         check(preferences.edit().putString("app_theme", mode.name).commit())
+    }
+}
+
+class AndroidOnboardingStore(private val preferences: SharedPreferences) : OnboardingStore {
+    override fun isCompleted(): Result<Boolean> = runCatching {
+        preferences.getBoolean(INITIAL_SETUP_COMPLETED_KEY, false)
+    }
+
+    // KTX edit returns Unit; the commit Boolean is required to report failed durable writes.
+    @SuppressLint("UseKtx")
+    override fun markCompleted(): Result<Unit> = runCatching {
+        check(preferences.edit().putBoolean(INITIAL_SETUP_COMPLETED_KEY, true).commit())
+    }
+}
+
+fun androidGlobalReaderSettingsAccess(context: Context): GlobalReaderSettingsAccess {
+    val app = context.applicationContext
+    return object : GlobalReaderSettingsAccess {
+        private fun repository() = org.bookreader.mobile.settings.ReaderSettingsRepository(AndroidDatabaseOwner.borrow(app))
+        override suspend fun loadGlobal() = repository().loadGlobal()
+        override suspend fun saveGlobal(
+            expected: org.bookreader.mobile.settings.LoadedGlobalReaderSettings,
+            global: org.bookreader.mobile.settings.ReaderSettings,
+        ) = repository().saveGlobal(expected, global)
     }
 }
 

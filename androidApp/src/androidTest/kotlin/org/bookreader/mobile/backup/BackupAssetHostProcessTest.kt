@@ -39,7 +39,8 @@ import org.junit.Test
  * is promoted and before Book 2 + user font complete, then verified in a cold new OS process.
  */
 class BackupAssetHostProcessTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val onboardingRule = org.bookreader.mobile.ui.OnboardingTestSupport()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val target get() = instrumentation.targetContext
     private val proof get() = File(target.filesDir, "backup-asset-host.properties")

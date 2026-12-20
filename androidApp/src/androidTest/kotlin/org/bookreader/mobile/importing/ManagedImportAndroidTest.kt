@@ -45,7 +45,8 @@ import java.io.File
 
 /** Exercises real Android provider streams, Activity result grants, exported intents and Room. */
 class ManagedImportAndroidTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val onboardingRule = org.bookreader.mobile.ui.OnboardingTestSupport()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
     @get:Rule val testName = TestName()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val target get() = instrumentation.targetContext

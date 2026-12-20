@@ -18,6 +18,16 @@ data class LoadedReaderSettings(
         comicDirection = book.comicDirection ?: global.comicDirection, comicFit = book.comicFit ?: global.comicFit)
 }
 
+data class LoadedGlobalReaderSettings(
+    val global: ReaderSettings,
+    val row: ReaderGlobalSettingsEntity?,
+)
+
+sealed interface GlobalReaderSettingsRead {
+    data class Ready(val value: LoadedGlobalReaderSettings) : GlobalReaderSettingsRead
+    data object Error : GlobalReaderSettingsRead
+}
+
 sealed interface ReaderSettingsRead {
     data class Ready(val value: LoadedReaderSettings) : ReaderSettingsRead
     data object Error : ReaderSettingsRead
@@ -25,6 +35,26 @@ sealed interface ReaderSettingsRead {
 enum class ReaderSettingsWrite { SAVED, CONFLICT, ERROR }
 
 class ReaderSettingsRepository(private val database: BookReaderDatabase) {
+    suspend fun loadGlobal(): GlobalReaderSettingsRead = try {
+        val row = database.useReaderConnection { connection ->
+            connection.deferredTransaction { database.readerSettingsDao().global() }
+        }
+        GlobalReaderSettingsRead.Ready(LoadedGlobalReaderSettings(
+            row?.let { ReaderSettingsCodec.readGlobal(it.schemaVersion, it.settingsJson) } ?: ReaderSettings(),
+            row,
+        ))
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) { GlobalReaderSettingsRead.Error }
+
+    suspend fun saveGlobal(expected: LoadedGlobalReaderSettings, global: ReaderSettings): ReaderSettingsWrite = try {
+        val updated = database.readerSettingsDao().saveGlobal(
+            expected.row,
+            ReaderGlobalSettingsEntity(schemaVersion = ReaderSettingsCodec.VERSION, settingsJson = ReaderSettingsCodec.write(global)),
+        )
+        if (updated) ReaderSettingsWrite.SAVED else ReaderSettingsWrite.CONFLICT
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) { ReaderSettingsWrite.ERROR }
+
     suspend fun load(bookId: String): ReaderSettingsRead = try {
         val rows = database.useReaderConnection { connection ->
             connection.deferredTransaction { database.readerSettingsDao().read(bookId) }

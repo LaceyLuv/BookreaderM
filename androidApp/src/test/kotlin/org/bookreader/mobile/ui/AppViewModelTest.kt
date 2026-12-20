@@ -340,6 +340,130 @@ class AppViewModelTest {
         }
     }
 
+    @Test fun firstLaunchOnboardingAdvancesTwoStepsPreservesExistingGlobalSettingsAndDoesNotReappear() = runTest(dispatcher) {
+        val onboarding = MemoryOnboardingStore(completed = false)
+        val existing = org.bookreader.mobile.settings.ReaderSettings(
+            font = org.bookreader.mobile.settings.ReaderFont.NANUM_MYEONGJO,
+            fontSizeSp = 22f,
+            theme = org.bookreader.mobile.settings.ReaderTheme.SEPIA,
+        )
+        val globalAccess = MemoryGlobalReaderSettings(existing)
+        val model = AppViewModel(
+            LibrarySessionFactory { LibrarySession(repository { LibraryState.Empty }) {} },
+            MemoryThemes(),
+            dispatcher,
+            onboardingStore = onboarding,
+            globalReaderSettings = globalAccess,
+        ).also(::own)
+
+        advanceUntilIdle()
+        val step1 = requireNotNull(model.state.value.onboarding)
+        assertEquals(OnboardingStep.READING_MODE, step1.step)
+        assertEquals(org.bookreader.mobile.settings.TxtReadingMode.SCROLL, step1.readingMode)
+        assertEquals(org.bookreader.mobile.settings.ReaderSettingsGesture.DOUBLE_TAP, step1.settingsGesture)
+
+        model.selectOnboardingReadingMode(org.bookreader.mobile.settings.TxtReadingMode.PAGES)
+        model.advanceOnboardingStep()
+        assertEquals(OnboardingStep.SETTINGS_GESTURE, model.state.value.onboarding?.step)
+
+        model.backOnboardingStep()
+        assertEquals(OnboardingStep.READING_MODE, model.state.value.onboarding?.step)
+        assertEquals(org.bookreader.mobile.settings.TxtReadingMode.PAGES, model.state.value.onboarding?.readingMode)
+
+        model.advanceOnboardingStep()
+        model.selectOnboardingSettingsGesture(org.bookreader.mobile.settings.ReaderSettingsGesture.LONG_PRESS)
+        model.completeOnboarding()
+        advanceUntilIdle()
+
+        assertEquals(null, model.state.value.onboarding)
+        assertTrue(onboarding.completed)
+        val expectedSaved = existing.copy(
+            readingMode = org.bookreader.mobile.settings.TxtReadingMode.PAGES,
+            settingsGesture = org.bookreader.mobile.settings.ReaderSettingsGesture.LONG_PRESS,
+        )
+        assertEquals(expectedSaved, globalAccess.stored)
+        assertEquals(expectedSaved, model.state.value.globalReaderSettings)
+
+        // A new process after completion starts directly at Library without onboarding.
+        val nextProcess = AppViewModel(
+            LibrarySessionFactory { LibrarySession(repository { LibraryState.Empty }) {} },
+            MemoryThemes(),
+            dispatcher,
+            onboardingStore = onboarding,
+            globalReaderSettings = globalAccess,
+        ).also(::own)
+        advanceUntilIdle()
+        assertEquals(AppTab.LIBRARY, nextProcess.state.value.tab)
+        assertEquals(null, nextProcess.state.value.onboarding)
+        assertEquals(expectedSaved, nextProcess.state.value.globalReaderSettings)
+    }
+
+    @Test fun onboardingFailureFailsClosedWithoutMarkingCompletedOrOverwritingSettings() = runTest(dispatcher) {
+        val onboarding = MemoryOnboardingStore(completed = false)
+        val original = org.bookreader.mobile.settings.ReaderSettings(fontSizeSp = 24f)
+        val globalAccess = MemoryGlobalReaderSettings(original).apply { saveResult = org.bookreader.mobile.settings.ReaderSettingsWrite.ERROR }
+        val model = AppViewModel(
+            LibrarySessionFactory { LibrarySession(repository { LibraryState.Empty }) {} },
+            MemoryThemes(),
+            dispatcher,
+            onboardingStore = onboarding,
+            globalReaderSettings = globalAccess,
+        ).also(::own)
+
+        advanceUntilIdle()
+        model.selectOnboardingReadingMode(org.bookreader.mobile.settings.TxtReadingMode.PAGES)
+        model.advanceOnboardingStep()
+        model.selectOnboardingSettingsGesture(org.bookreader.mobile.settings.ReaderSettingsGesture.LONG_PRESS)
+        model.completeOnboarding()
+        advanceUntilIdle()
+
+        assertFalse(onboarding.completed)
+        assertEquals(original, globalAccess.stored)
+        assertTrue(model.state.value.onboarding?.error != null)
+        assertTrue(model.state.value.globalReaderSettingsError)
+
+        // Once persistence recovers, retrying completion succeeds without losing the selections.
+        globalAccess.saveResult = org.bookreader.mobile.settings.ReaderSettingsWrite.SAVED
+        model.completeOnboarding()
+        advanceUntilIdle()
+
+        assertTrue(onboarding.completed)
+        assertEquals(null, model.state.value.onboarding)
+        assertFalse(model.state.value.globalReaderSettingsError)
+        assertEquals(org.bookreader.mobile.settings.TxtReadingMode.PAGES, globalAccess.stored.readingMode)
+        assertEquals(org.bookreader.mobile.settings.ReaderSettingsGesture.LONG_PRESS, globalAccess.stored.settingsGesture)
+    }
+
+    @Test fun settingsTabGlobalReaderUpdatesPersistAndPreserveOtherFields() = runTest(dispatcher) {
+        val onboarding = MemoryOnboardingStore(completed = true)
+        val initial = org.bookreader.mobile.settings.ReaderSettings(
+            theme = org.bookreader.mobile.settings.ReaderTheme.DARK,
+            fontSizeSp = 20f,
+        )
+        val globalAccess = MemoryGlobalReaderSettings(initial)
+        val model = AppViewModel(
+            LibrarySessionFactory { LibrarySession(repository { LibraryState.Empty }) {} },
+            MemoryThemes(),
+            dispatcher,
+            onboardingStore = onboarding,
+            globalReaderSettings = globalAccess,
+        ).also(::own)
+
+        advanceUntilIdle()
+        assertEquals(null, model.state.value.onboarding)
+
+        model.updateGlobalReadingMode(org.bookreader.mobile.settings.TxtReadingMode.PAGES)
+        advanceUntilIdle()
+        assertEquals(org.bookreader.mobile.settings.TxtReadingMode.PAGES, globalAccess.stored.readingMode)
+        assertEquals(20f, globalAccess.stored.fontSizeSp)
+
+        model.updateGlobalSettingsGesture(org.bookreader.mobile.settings.ReaderSettingsGesture.LONG_PRESS)
+        advanceUntilIdle()
+        assertEquals(org.bookreader.mobile.settings.ReaderSettingsGesture.LONG_PRESS, globalAccess.stored.settingsGesture)
+        assertEquals(org.bookreader.mobile.settings.ReaderTheme.DARK, globalAccess.stored.theme)
+        assertEquals(globalAccess.stored, model.state.value.globalReaderSettings)
+    }
+
     private fun importBook() = Book(id = "book-1", format = BookFormat.TXT, title = "fixture",
         originalDisplayName = "fixture.txt", managedRelativePath = "books/book-1/original",
         sourceSha256 = "a".repeat(64), sourceByteSize = 3, currentRevision = "revision-1",
@@ -397,6 +521,37 @@ class AppViewModelTest {
             if (writeFailure) return Result.failure(Exception())
             value = mode
             return Result.success(Unit)
+        }
+    }
+
+    private class MemoryOnboardingStore(var completed: Boolean = false) : OnboardingStore {
+        var readFailure = false
+        var writeFailure = false
+        override fun isCompleted(): Result<Boolean> = if (readFailure) Result.failure(Exception()) else Result.success(completed)
+        override fun markCompleted(): Result<Unit> {
+            if (writeFailure) return Result.failure(Exception())
+            completed = true
+            return Result.success(Unit)
+        }
+    }
+
+    private class MemoryGlobalReaderSettings(
+        var stored: org.bookreader.mobile.settings.ReaderSettings = org.bookreader.mobile.settings.ReaderSettings(),
+    ) : GlobalReaderSettingsAccess {
+        var readFailure = false
+        var saveResult: org.bookreader.mobile.settings.ReaderSettingsWrite = org.bookreader.mobile.settings.ReaderSettingsWrite.SAVED
+        override suspend fun loadGlobal(): org.bookreader.mobile.settings.GlobalReaderSettingsRead =
+            if (readFailure) org.bookreader.mobile.settings.GlobalReaderSettingsRead.Error
+            else org.bookreader.mobile.settings.GlobalReaderSettingsRead.Ready(
+                org.bookreader.mobile.settings.LoadedGlobalReaderSettings(stored, null),
+            )
+        override suspend fun saveGlobal(
+            expected: org.bookreader.mobile.settings.LoadedGlobalReaderSettings,
+            global: org.bookreader.mobile.settings.ReaderSettings,
+        ): org.bookreader.mobile.settings.ReaderSettingsWrite {
+            if (saveResult != org.bookreader.mobile.settings.ReaderSettingsWrite.SAVED) return saveResult
+            stored = global
+            return org.bookreader.mobile.settings.ReaderSettingsWrite.SAVED
         }
     }
 }

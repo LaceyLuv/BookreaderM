@@ -84,6 +84,8 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
             (bodyViewport.height - 24.dp.roundToPx()).coerceAtLeast(0))
     })
     val scrollMode = settings.readingMode == TxtReadingMode.SCROLL
+    val selectionHit = remember(controller) { ReaderTextHit() }
+    val doubleTapSettings = settings.settingsGesture == org.bookreader.mobile.settings.ReaderSettingsGesture.DOUBLE_TAP
     var showSettings by remember(controller) { mutableStateOf(false) }
     var showMenu by remember(controller) { mutableStateOf(false) }
     var requestedScroll by remember(controller, state.restoreGeneration) { mutableStateOf(false) }
@@ -220,7 +222,12 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
                     fraction > .75f -> move(1)
                     else -> controlsVisible = !controlsVisible
                 } },
-                onDoubleTap = { showMenu = !showMenu },
+                onDoubleTap = { showSettings = true },
+                onLongPress = { showSettings = true },
+                enableDoubleTap = doubleTapSettings,
+                enableLongPress = !doubleTapSettings,
+                onTouchStart = { selectionHit.blocked = false },
+                isLongPressBlocked = { selectionHit.blocked },
                 onPage = { move(it) },
                 onDragOffset = {
                     dragOffsetPx.floatValue =
@@ -234,6 +241,7 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
                     typography,
                     background,
                     Modifier.fillMaxSize().background(background).padding(horizontal = settings.marginDp.dp, vertical = 12.dp),
+                    selectionModifier = Modifier.trackReaderText(selectionHit),
                     turnBridge = pageTurnBridge,
                     highlights = highlights,
                     dragOffsetPx = { dragOffsetPx.floatValue },
@@ -268,7 +276,7 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
                                 DisposableEffect(layouts, index) {
                                     onDispose { layouts.remove(index) }
                                 }
-                                androidx.compose.foundation.text.selection.SelectionContainer {
+                                androidx.compose.foundation.text.selection.SelectionContainer(modifier = Modifier.trackReaderText(selectionHit)) {
                                     Text(
                                         highlightedTxt(state.cache.fragments[index].start, requireNotNull(text), highlights),
                                         style = typography,

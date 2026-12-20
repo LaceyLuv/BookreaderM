@@ -54,4 +54,13 @@ interface ReaderSettingsDao {
         if (book == null) removeBook(bookId) else putBook(book)
         return true
     }
+
+    /** Compare the exact global bytes loaded by the editor; works even when no books exist yet. */
+    @Transaction suspend fun saveGlobal(expected: ReaderGlobalSettingsEntity?,
+        global: ReaderGlobalSettingsEntity): Boolean {
+        if (global() != expected) return false
+        require(global.id == "global")
+        putGlobal(global)
+        return true
+    }
 }

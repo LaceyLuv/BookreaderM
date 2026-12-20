@@ -24,4 +24,14 @@ class AndroidThemeStoreTest {
         assertTrue(AndroidThemeStore(preferences).read().isFailure)
         assertEquals("future-theme", preferences.getString("app_theme", null))
     }
+
+    @Test fun onboardingCompletionPersistsAcrossStoreInstancesAndCorruptValueFailsClosed() {
+        assertEquals(false, AndroidOnboardingStore(preferences).isCompleted().getOrThrow())
+        assertTrue(AndroidOnboardingStore(preferences).markCompleted().isSuccess)
+        assertEquals(true, AndroidOnboardingStore(preferences).isCompleted().getOrThrow())
+
+        check(preferences.edit().putString(INITIAL_SETUP_COMPLETED_KEY, "corrupt").commit())
+        assertTrue(AndroidOnboardingStore(preferences).isCompleted().isFailure)
+        assertEquals("corrupt", preferences.getString(INITIAL_SETUP_COMPLETED_KEY, null))
+    }
 }

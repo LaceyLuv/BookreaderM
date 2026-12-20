@@ -85,6 +85,7 @@ fun TxtPageContent(
     turnBridge: TxtPageTurnBridge? = null,
     highlights: List<org.bookreader.mobile.annotation.TxtAnnotation> = emptyList(),
     dragOffsetPx: () -> Float = { 0f },
+    selectionModifier: Modifier = Modifier,
     onAvailability: (Boolean, Boolean) -> Unit = { _, _ -> },
 ) {
     val density = LocalDensity.current
@@ -383,7 +384,7 @@ fun TxtPageContent(
                             }
                         },
                 ) {
-                    androidx.compose.foundation.text.selection.SelectionContainer {
+                    androidx.compose.foundation.text.selection.SelectionContainer(modifier = selectionModifier) {
                         Text(
                             highlightedText,
                             style = style,

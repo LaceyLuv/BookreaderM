@@ -18,6 +18,19 @@ import kotlin.math.abs
 internal var lastReaderGestureTrace: String = "none"
     private set
 
+/** The outer surface resets this at Initial down, then the hit selection node marks it.
+ * Neither observer consumes the down needed by selection, scrolling or swiping. */
+internal class ReaderTextHit {
+    var blocked = false
+}
+
+internal fun Modifier.trackReaderText(hit: ReaderTextHit): Modifier = pointerInput(hit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        hit.blocked = true
+    }
+}
+
 /** Observe the final pass: child selection/links/scrolling and multi-touch always take priority. */
 fun Modifier.readerGestures(
     enabled: Boolean,
@@ -26,6 +39,11 @@ fun Modifier.readerGestures(
     onDoubleTap: () -> Unit,
     onPage: (Int) -> Unit,
     onDragOffset: (Float) -> Unit = {},
+    onLongPress: () -> Unit = {},
+    enableDoubleTap: Boolean = true,
+    enableLongPress: Boolean = false,
+    isLongPressBlocked: () -> Boolean = { false },
+    onTouchStart: () -> Unit = {},
 ): Modifier = composed {
     val enabledState by rememberUpdatedState(enabled)
     val pageModeState by rememberUpdatedState(pageMode)
@@ -33,20 +51,24 @@ fun Modifier.readerGestures(
     val doubleTap by rememberUpdatedState(onDoubleTap)
     val page by rememberUpdatedState(onPage)
     val dragOffset by rememberUpdatedState(onDragOffset)
-    pointerInput(pageMode) {
+    val longPress by rememberUpdatedState(onLongPress)
+    val textHit by rememberUpdatedState(isLongPressBlocked)
+    val start by rememberUpdatedState(onTouchStart)
+    pointerInput(pageMode, enableDoubleTap, enableLongPress) {
         coroutineScope {
             var pendingTap: Job? = null
             var previousUp = Long.MIN_VALUE
             var previousPosition = Offset.Zero
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                start()
                 if (!enabledState) {
                     lastReaderGestureTrace = "disabled(pageMode=$pageModeState,w=${size.width})"
                     return@awaitEachGesture
                 }
                 val edge = 20 * density
                 val atEdge = down.position.x < edge || down.position.x > size.width - edge
-                val second = pendingTap?.isActive == true && down.uptimeMillis - previousUp in
+                val second = enableDoubleTap && pendingTap?.isActive == true && down.uptimeMillis - previousUp in
                     viewConfiguration.doubleTapMinTimeMillis..viewConfiguration.doubleTapTimeoutMillis &&
                     (down.position - previousPosition).getDistance() < 64 * density
                 if (second) pendingTap?.cancel()
@@ -54,6 +76,16 @@ fun Modifier.readerGestures(
                 var moved = false
                 var draggingHorizontal = false
                 var last = down
+                var fired = false
+                val timeout = viewConfiguration.longPressTimeoutMillis
+                val hold = if (enableLongPress) launch {
+                    delay(timeout)
+                    if (enabledState && !blocked && !moved && !textHit()) {
+                        fired = true
+                        pendingTap?.cancel()
+                        longPress()
+                    }
+                } else null
                 try {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Final)
@@ -68,6 +100,7 @@ fun Modifier.readerGestures(
                         last = change
                         val delta = last.position - down.position
                         if (delta.getDistance() > viewConfiguration.touchSlop) moved = true
+                        if (fired) return@awaitEachGesture
                         if (!blocked && pageModeState && !atEdge) {
                             if (!draggingHorizontal && abs(delta.x) > viewConfiguration.touchSlop &&
                                 abs(delta.x) > abs(delta.y) * 1.2f
@@ -99,7 +132,10 @@ fun Modifier.readerGestures(
                         // Invoke onPage while dragOffset still reflects the finger release pixel so
                         // the pager can continue sliding seamlessly without a 1-frame snap-back.
                         page(direction)
-                    } else if (!moved && elapsed < viewConfiguration.longPressTimeoutMillis) {
+                    } else if (!moved && elapsed >= timeout) {
+                        // Batched input can deliver the up before the delayed callback runs.
+                        if (enableLongPress && !textHit()) longPress()
+                    } else if (!moved) {
                         if (second) {
                             lastReaderGestureTrace = "doubleTap"
                             doubleTap()
@@ -109,7 +145,7 @@ fun Modifier.readerGestures(
                             pendingTap?.cancel()
                             val fraction = last.position.x / size.width.coerceAtLeast(1)
                             lastReaderGestureTrace = "tap(frac=$fraction)"
-                            val tapDelayMs = minOf(185L, viewConfiguration.doubleTapTimeoutMillis)
+                            val tapDelayMs = if (enableDoubleTap) minOf(240L, viewConfiguration.doubleTapTimeoutMillis) else 0L
                             pendingTap = launch {
                                 delay(tapDelayMs)
                                 if (enabledState) tap(fraction)
@@ -120,6 +156,7 @@ fun Modifier.readerGestures(
                             "dx=${delta.x.toInt()},dy=${delta.y.toInt()},thr=${swipeThreshold.toInt()},w=${size.width})"
                     }
                 } finally {
+                    hold?.cancel()
                     if (draggingHorizontal) dragOffset(0f)
                 }
             }

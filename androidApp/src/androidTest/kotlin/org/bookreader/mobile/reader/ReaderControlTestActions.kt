@@ -50,3 +50,27 @@ fun AndroidComposeTestRule<*, *>.tapReader(prefix: String, fraction: Float, vert
     }
     waitForIdle()
 }
+
+fun AndroidComposeTestRule<*, *>.doubleTapReader(prefix: String, fraction: Float, verticalFraction: Float = .45f) {
+    val node = onAllNodesWithTag("${prefix}_ready").fetchSemanticsNodes().single()
+    val point = runOnIdle {
+        val view = (node.root as ViewRootForTest).view
+        val location = IntArray(2); view.getLocationOnScreen(location)
+        val bounds = node.boundsInRoot
+        Offset(location[0] + bounds.left + bounds.width * fraction,
+            location[1] + bounds.top + bounds.height * verticalFraction)
+    }
+    val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+    repeat(2) { tapIndex ->
+        val start = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, point.x, point.y, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            try { assertTrue("Android must accept the reader double-tap", automation.injectInputEvent(event, true)) }
+            finally { event.recycle() }
+            if (action == MotionEvent.ACTION_DOWN) SystemClock.sleep(35)
+        }
+        if (tapIndex == 0) SystemClock.sleep(75)
+    }
+    waitForIdle()
+}
