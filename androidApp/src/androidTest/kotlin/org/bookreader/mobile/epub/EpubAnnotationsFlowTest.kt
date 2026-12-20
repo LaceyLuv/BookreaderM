@@ -24,7 +24,8 @@ import org.junit.*
 import org.junit.Assert.*
 
 class EpubAnnotationsFlowTest {
-    @get:Rule val compose=createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val onboardingRule = org.bookreader.mobile.ui.OnboardingTestSupport()
+    @get:Rule(order = 1) val compose=createAndroidComposeRule<MainActivity>()
     @get:Rule val threadTrace=FixtureThreadTrace()
     private val instrumentation get()=InstrumentationRegistry.getInstrumentation()
     private val target get()=instrumentation.targetContext

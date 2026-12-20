@@ -28,7 +28,8 @@ import org.junit.Assert.*
 
 /** Real managed import, Room records, stable SDK Fragment and product UI; generated books only. */
 class EpubReaderFlowTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val onboardingRule = org.bookreader.mobile.ui.OnboardingTestSupport()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
     @get:Rule val threadTrace = org.bookreader.mobile.reader.FixtureThreadTrace()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val target get() = instrumentation.targetContext
@@ -190,6 +191,21 @@ class EpubReaderFlowTest {
             throw failure
         }
     }
+    @Test fun doubleTapOpensReaderSettingsWithoutTurningEpubPage() {
+        send("epub-product")
+        waitFor("epub_ready")
+        val active = reader()
+        val anchor = active.progress.state.value.accepted
+        val generation = active.progress.state.value.generation
+        compose.tapReader("epub", .5f)
+        compose.tapReader("epub", .5f)
+        waitFor("reader_settings_dialog")
+        compose.onNodeWithTag("reader_settings_close").performClick()
+        compose.onNodeWithTag("epub_chrome").assertDoesNotExist()
+        assertEquals(anchor, active.progress.state.value.accepted)
+        assertEquals(generation, active.progress.state.value.generation)
+    }
+
     @Test fun centerTogglesOverlayWithoutReflowAndSideTapsTurnRealEpubPages() {
         send("epub-product"); waitFor("epub_ready")
         val active = reader()

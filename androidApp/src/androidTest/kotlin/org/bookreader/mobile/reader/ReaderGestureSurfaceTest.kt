@@ -16,6 +16,46 @@ import org.junit.Test
 class ReaderGestureSurfaceTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun doubleTapOpensSettingsOnceWithoutSingleTap() {
+        var taps = 0
+        var opens = 0
+        compose.setContent {
+            Box(Modifier.fillMaxSize().testTag("surface").readerGestures(
+                true, true, { taps++ }, { opens++ }, {}, enableDoubleTap = true))
+        }
+        compose.onNodeWithTag("surface").performTouchInput { doubleClick(center) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle { assertEquals(1, opens); assertEquals(0, taps) }
+    }
+
+    @Test fun longPressOnlyOpensOnMarginWithoutFollowUpTap() {
+        var taps = 0
+        var opens = 0
+        var doubles = 0
+        val hit = ReaderTextHit()
+        compose.setContent {
+            Box(Modifier.fillMaxSize().testTag("surface").readerGestures(
+                true, true, { taps++ }, { doubles++ }, {},
+                onLongPress = { opens++ }, enableDoubleTap = false, enableLongPress = true,
+                onTouchStart = { hit.blocked = false }, isLongPressBlocked = { hit.blocked },
+            )) {
+                SelectionContainer(modifier = Modifier.align(androidx.compose.ui.Alignment.Center).trackReaderText(hit)) {
+                    Text("선택 가능한 본문", Modifier.testTag("body"))
+                }
+            }
+        }
+        val surface = compose.onNodeWithTag("surface")
+        surface.performTouchInput { longClick(Offset(2f, centerY)) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle { assertEquals(1, opens); assertEquals(0, taps) }
+        surface.performTouchInput { doubleClick(Offset(2f, centerY)) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle { assertEquals(0, doubles); assertEquals(1, opens) }
+        compose.onNodeWithTag("body").performTouchInput { longClick(center) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.runOnIdle { assertTrue(hit.blocked); assertEquals(1, opens) }
+    }
+
     @Test fun repeatedSideAndCenterTapsUseCurrentCallbacksIncludingOuterEdge() {
         var page by mutableIntStateOf(5)
         var visible by mutableStateOf(false)

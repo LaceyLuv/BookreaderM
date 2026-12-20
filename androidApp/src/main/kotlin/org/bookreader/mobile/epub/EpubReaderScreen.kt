@@ -97,6 +97,8 @@ fun EpubReaderScreen(controller: EpubReaderController, onClose: () -> Unit, onRe
                 if (state.opened) key(controller, state.fragmentVersion) { AndroidFragment<EpubHostFragment>(Modifier.fillMaxSize(), onUpdate = { fragment ->
                     fragment.onCenterTap = { controlsVisible = !controlsVisible }
                     fragment.touchExploration = exploration
+                    fragment.settingsGesture = state.settings.settingsGesture
+                    fragment.onSettingsGesture = { if (ready) settings = true }
                 }) }
                 if (!ready) {
                     ReaderLoadingStateCard(

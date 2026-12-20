@@ -27,7 +27,8 @@ class ComicReaderHostProcessTest : ArchiveReaderHostProcessTest() { override val
 /** Exact stages are selected by the external host; no Activity recreation substitutes for process death. */
 abstract class ArchiveReaderHostProcessTest {
     protected abstract val format: String
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val onboardingRule = org.bookreader.mobile.ui.OnboardingTestSupport()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val target get() = instrumentation.targetContext
     private val database by lazy { createAndroidDatabase(target) }

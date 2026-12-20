@@ -42,7 +42,8 @@ import org.junit.Test
 
 /** Two host-selected stages. The mandatory host script force-stops between them; no recreate claim. */
 class TxtReaderHostProcessTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val onboardingRule = org.bookreader.mobile.ui.OnboardingTestSupport()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val target get() = instrumentation.targetContext
     private val proof get() = File(target.filesDir, "txt-host-committed.properties")

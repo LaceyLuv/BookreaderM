@@ -49,6 +49,7 @@ import androidx.compose.ui.window.DialogProperties
 import org.bookreader.mobile.settings.BookReaderPreferences
 import org.bookreader.mobile.settings.ReaderFont
 import org.bookreader.mobile.settings.ReaderSettings
+import org.bookreader.mobile.settings.ReaderSettingsGesture
 import org.bookreader.mobile.settings.ReaderTheme
 import org.bookreader.mobile.settings.TxtReadingMode
 import kotlin.math.roundToInt
@@ -572,6 +573,21 @@ fun ReaderSettingsDialog(
                                     )
                                 }
                             }
+
+                            Text("설정 열기 제스처", style = MaterialTheme.typography.labelLarge)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ReaderSettingsGesture.entries.forEach { gesture ->
+                                    FilterChip(
+                                        selected = global.settingsGesture == gesture,
+                                        onClick = { global = global.copy(settingsGesture = gesture) },
+                                        modifier = Modifier.testTag("reader_settings_gesture_${gesture.name}"),
+                                        colors = chipColors,
+                                        label = { Text(if (gesture == ReaderSettingsGesture.DOUBLE_TAP) "화면 더블탭" else "여백 길게 누르기") },
+                                    )
+                                }
+                            }
+                            Text("TXT·EPUB 본문을 길게 누르면 텍스트를 선택합니다. 설정을 열 때는 여백을 길게 눌러 주세요.",
+                                style = MaterialTheme.typography.bodySmall)
 
                             Text(
                                 text = "화면",
