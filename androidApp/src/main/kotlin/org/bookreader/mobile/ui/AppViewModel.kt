@@ -6,9 +6,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -593,7 +595,8 @@ class AppViewModel(
         val service = artwork ?: return
         try {
             val details = state.value.catalog.details[book.id] ?: BookDetails()
-            service.ensure(book, details)
+            val changed = service.ensure(book, details)
+            if (!changed && details.metadataScanned) return
             // Another owner may have committed before cancellation or while we waited for the decoder.
             val current = withCatalog { it.record(book.id) } ?: return
             // The composition-owned caller can resume on the decoder thread.
@@ -874,32 +877,37 @@ class AppViewModel(
                 if (book.format == org.bookreader.mobile.model.BookFormat.COMIC) {
                     val comic = requireNotNull(comicFactory)(book, viewModelScope)
                     mutableState.update { it.copy(comicReader = comic, selectedBook = null) }
+                    observeReaderAvailability(book, comic.state.map { it.sourceAvailability })
                     return@withLock
                 }
                 if (book.format == org.bookreader.mobile.model.BookFormat.EPUB) {
                     val epub = requireNotNull(epubFactory)(book, viewModelScope)
                     mutableState.update { it.copy(epubReader = epub, selectedBook = null) }
+                    observeReaderAvailability(book, epub.state.map { it.sourceAvailability })
                     return@withLock
                 }
                 val reader = requireNotNull(readerFactory)(book, viewModelScope)
                 mutableState.update { it.copy(reader = reader, selectedBook = null) }
-                readerObserver = viewModelScope.launch {
-                    var marked = false
-                    reader.state.collect { readerState ->
-                        val availability = readerState.sourceAvailability
-                        if (availability != null && !marked) {
-                            marked = true
-                            try { withContext(ioDispatcher) { management?.markUnavailable(book, availability) }; refreshLibrary() }
-                            catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { mutableState.update { it.copy(notice = "책의 파일 상태를 저장하지 못했습니다. 기존 독서 기록은 유지됩니다.") } }
-                        }
-                    }
-                }
+                observeReaderAvailability(book, reader.state.map { it.sourceAvailability })
             }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
                 mutableState.update { it.copy(reader = null, epubReader = null, comicReader = null, importing = ImportUiState.Error("책을 열지 못했습니다. 원본과 마지막 저장된 독서 기록은 유지됩니다.")) }
                 refreshLibrary()
+            }
+        }
+    }
+
+    private fun observeReaderAvailability(book: Book, availabilityFlow: Flow<BookAvailability?>) {
+        readerObserver = viewModelScope.launch {
+            var marked = false
+            availabilityFlow.collect { availability ->
+                if (availability != null && !marked) {
+                    marked = true
+                    try { withContext(ioDispatcher) { management?.markUnavailable(book, availability) }; refreshLibrary() }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { mutableState.update { it.copy(notice = "책의 파일 상태를 저장하지 못했습니다. 기존 독서 기록은 유지됩니다.") } }
+                }
             }
         }
     }

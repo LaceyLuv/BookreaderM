@@ -8,10 +8,15 @@ import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.shared.publication.Locator
 
 /** Public SDK selection + a bounded, unique DOM/text check. Never patches Readium internals. */
-class EpubAnnotationBridge(private val script:String) {
+class EpubAnnotationBridge(private val loadScript: suspend () -> String) {
+    constructor(script: String) : this({ script })
+
+    @Volatile private var cachedScript: String? = null
+    private suspend fun script(): String = cachedScript ?: loadScript().also { cachedScript = it }
+
     suspend fun capture(host:EpubNavigatorFragment):Pair<EpubAnchor,Locator>? {
         val href=host.currentLocator.value.href.toString()
-        val raw=host.evaluateJavascript("$script(${JSONObject().put("href",href)});") ?: return null
+        val raw=host.evaluateJavascript("${script()}(${JSONObject().put("href",href)});") ?: return null
         currentCoroutineContext().ensureActive()
         if (raw=="null") return null
         val anchor=EpubAnnotations.json.decodeFromString<EpubAnchor>(raw)
@@ -29,6 +34,6 @@ class EpubAnnotationBridge(private val script:String) {
     suspend fun matches(host:EpubNavigatorFragment,anchor:EpubAnchor):Boolean {
         if (host.currentLocator.value.href.toString()!=anchor.href) return false
         val input=JSONObject().put("href",anchor.href).put("anchor",JSONObject(EpubAnnotations.json.encodeToString(EpubAnchor.serializer(),anchor)))
-        return host.evaluateJavascript("$script($input);")=="true"
+        return host.evaluateJavascript("${script()}($input);")=="true"
     }
 }

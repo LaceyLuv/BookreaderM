@@ -153,18 +153,62 @@ private class AndroidReaderProgressAccess(
     override suspend fun flush() { mutex.lock(); mutex.unlock() }
 }
 
+private val cachedEpubAnnotationScript = java.util.concurrent.atomic.AtomicReference<String?>(null)
+
+private suspend fun verifyManagedArchive(
+    files: org.bookreader.mobile.importing.AndroidManagedImportFiles,
+    book: org.bookreader.mobile.model.Book,
+    file: java.io.File,
+    maxBytes: Long,
+) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    if (!file.exists()) {
+        throw org.bookreader.mobile.reader.ArchiveSourceException(
+            org.bookreader.mobile.model.BookAvailability.MISSING,
+            "Managed archive file is missing",
+        )
+    }
+    if (book.currentRevision != org.bookreader.mobile.importing.archiveContentRevision(book.format, book.sourceSha256)) {
+        throw org.bookreader.mobile.reader.ArchiveSourceException(
+            org.bookreader.mobile.model.BookAvailability.CORRUPT,
+            "Managed archive revision mismatch",
+        )
+    }
+    val actual = try {
+        files.fingerprint(book.managedRelativePath, maxBytes)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (failure: org.bookreader.mobile.importing.ImportFailure) {
+        if (failure.code == org.bookreader.mobile.importing.ImportErrorCode.TOO_LARGE) {
+            throw org.bookreader.mobile.reader.ArchiveSourceException(
+                org.bookreader.mobile.model.BookAvailability.CORRUPT,
+                "Managed archive exceeded size limit",
+            )
+        }
+        throw failure
+    }
+    if (actual == null) {
+        throw org.bookreader.mobile.reader.ArchiveSourceException(
+            org.bookreader.mobile.model.BookAvailability.MISSING,
+            "Managed archive file disappeared",
+        )
+    }
+    if (actual != org.bookreader.mobile.importing.FileFingerprint(book.sourceSha256, book.sourceByteSize)) {
+        throw org.bookreader.mobile.reader.ArchiveSourceException(
+            org.bookreader.mobile.model.BookAvailability.CORRUPT,
+            "Managed archive fingerprint mismatch",
+        )
+    }
+}
+
 fun androidEpubReaderFactory(context: Context): (org.bookreader.mobile.model.Book, kotlinx.coroutines.CoroutineScope) -> org.bookreader.mobile.epub.EpubReaderController {
     val app = context.applicationContext
     val gate = org.bookreader.mobile.reader.ReaderActivationGate()
     return { book, scope ->
         val files = org.bookreader.mobile.importing.AndroidManagedImportFiles(app)
+        val managedFile = java.io.File(java.io.File(app.filesDir, "managed"), book.managedRelativePath)
         org.bookreader.mobile.epub.EpubReaderController(book,
-            java.io.File(java.io.File(app.filesDir, "managed"), book.managedRelativePath), verifySource = {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    require(book.currentRevision == org.bookreader.mobile.importing.archiveContentRevision(book.format, book.sourceSha256))
-                    require(files.fingerprint(book.managedRelativePath, org.bookreader.mobile.importing.MAX_EPUB_BYTES) ==
-                        org.bookreader.mobile.importing.FileFingerprint(book.sourceSha256, book.sourceByteSize))
-                }
+            managedFile, verifySource = {
+                verifyManagedArchive(files, book, managedFile, org.bookreader.mobile.importing.MAX_EPUB_BYTES)
             }, AndroidReaderProgressAccess(app, book, scope, gate), scope,
             object : org.bookreader.mobile.reader.ReaderSettingsAccess {
                 private fun repository() = org.bookreader.mobile.settings.ReaderSettingsRepository(AndroidDatabaseOwner.borrow(app))
@@ -179,8 +223,13 @@ fun androidEpubReaderFactory(context: Context): (org.bookreader.mobile.model.Boo
                 override suspend fun delete(bookId: String, id: String) = repository().delete(bookId, id)
             }, org.bookreader.mobile.reader.UserFontStore(app),
             org.bookreader.mobile.annotation.RoomEpubAnnotationsRepository(AndroidDatabaseOwner.borrow(app)),
-            app.assets.open("reader/epub-annotation-anchor.js").bufferedReader().use { it.readText() },
-            java.io.File(app.cacheDir, "epub"))
+            annotationScript = "",
+            cacheDirectory = java.io.File(app.cacheDir, "epub"),
+            loadAnnotationScript = {
+                cachedEpubAnnotationScript.get() ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    app.assets.open("reader/epub-annotation-anchor.js").bufferedReader().use { it.readText() }
+                }.also { cachedEpubAnnotationScript.compareAndSet(null, it) }
+            })
     }
 }
 
@@ -189,13 +238,10 @@ fun androidComicReaderFactory(context: Context): (org.bookreader.mobile.model.Bo
     val gate = org.bookreader.mobile.reader.ReaderActivationGate()
     return { book, scope ->
         val files = org.bookreader.mobile.importing.AndroidManagedImportFiles(app)
+        val managedFile = java.io.File(java.io.File(app.filesDir, "managed"), book.managedRelativePath)
         org.bookreader.mobile.comic.ComicReaderController(book,
-            java.io.File(java.io.File(app.filesDir, "managed"), book.managedRelativePath), java.io.File(app.cacheDir, "comic"), verifySource = {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    require(book.currentRevision == org.bookreader.mobile.importing.archiveContentRevision(book.format, book.sourceSha256))
-                    require(files.fingerprint(book.managedRelativePath, org.bookreader.mobile.importing.MAX_COMIC_BYTES) ==
-                        org.bookreader.mobile.importing.FileFingerprint(book.sourceSha256, book.sourceByteSize))
-                }
+            managedFile, java.io.File(app.cacheDir, "comic"), verifySource = {
+                verifyManagedArchive(files, book, managedFile, org.bookreader.mobile.importing.MAX_COMIC_BYTES)
             }, AndroidReaderProgressAccess(app, book, scope, gate), scope,
             object : org.bookreader.mobile.reader.ReaderSettingsAccess {
                 private fun repository() = org.bookreader.mobile.settings.ReaderSettingsRepository(AndroidDatabaseOwner.borrow(app))

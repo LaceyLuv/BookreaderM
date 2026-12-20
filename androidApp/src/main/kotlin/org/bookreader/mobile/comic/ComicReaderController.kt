@@ -15,7 +15,9 @@ import org.bookreader.mobile.repository.*
 import org.bookreader.mobile.settings.*
 
 data class ComicReaderUi(val manifest: ComicManifest? = null, val index: Int = 0,
-    val fatalError: Boolean = false, val settings: ReaderSettings = ReaderSettings(),
+    val fatalError: Boolean = false,
+    val sourceAvailability: org.bookreader.mobile.model.BookAvailability? = null,
+    val settings: ReaderSettings = ReaderSettings(),
     val settingsError: Boolean = false, val settingsSaving: Boolean = false, val hostVersion: Int = 0,
     val bookmarks: List<Bookmark> = emptyList(), val bookmarkCursor: BookmarkCursor? = null,
     val bookmarkError: Boolean = false, val canReturn: Boolean = false)
@@ -92,7 +94,10 @@ class ComicReaderController(val book: Book, private val file: File, private val 
             currentCoroutineContext().ensureActive()
             mutableState.update { it.copy(manifest = manifest, index = index) }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { progress.restorationFailed(); mutableState.update { it.copy(fatalError = true) } }
+        catch (failure: Exception) {
+            progress.restorationFailed()
+            mutableState.update { it.copy(fatalError = true, sourceAvailability = (failure as? ArchiveSourceException)?.availability) }
+        }
         finally {
             settingsDeferred.cancel()
             verifyDeferred.cancel()

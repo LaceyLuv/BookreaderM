@@ -1,4 +1,10 @@
-## 2026-11-28 최신 — `0.8.3` (code 15) 열기·페이지 넘김 속도 4단계 전면 최적화 병합 및 서명 APK 검증 완료
+## 2026-12-20 최신 — 최초 실행 온보딩·설정 제스처(PR #23), Import FD/프로필 안정화(PR #24), TXT 리플로우 교착·CI 캐시(PR #25) `main` 통합
+
+- **현재 상태**: `main` `b07d7ad0` 기준으로 [PR #23](https://github.com/LaceyLuv/BookreaderM/pull/23)(최초 실행 2단계 온보딩·TXT/EPUB 설정 제스처, `22941297`) → [PR #24](https://github.com/LaceyLuv/BookreaderM/pull/24)(FD 단일 소유 종료·`managed/imports` 보존·flaky 테스트·ART `baseline-prof.txt` 교정, `1cbd399d`) → [PR #25](https://github.com/LaceyLuv/BookreaderM/pull/25)(TXT `REFLOWING` 교착 해소·비레이아웃 리플로우 제거·필수 테스트 등록·CI Gradle 캐시, `b07d7ad0`)이 모두 로컬 `./scripts/ci-check.sh` 및 원격 `BookReader Mobile Checks` + `BookReader Mobile Device Tests` API 26·34·36 통과 후 병합 완료됐다. Room 9 14개 테이블·`ReaderSettingsCodec` v1 유지.
+- **최신 서명 APK 상태**: 현재 마지막 서명 Release APK는 `0.8.3`(code 15, `fc4a72f0`) 기준 산출물이며, PR #23~#25 이후 변경분을 포함한 차기 서명 APK(`0.8.4` / code 16)는 `NOT_RUN`이다.
+- **미실행 / 다음 작업**: 진행 중인 [PR #26](https://github.com/LaceyLuv/BookreaderM/pull/26)(제스처 사용성) 및 `gemini/availability-perf-and-docs-sync`(EPUB/만화 가용성·서재 성능·문서 동기화) 검증·승인 병합, 열린 [PR #22](https://github.com/LaceyLuv/BookreaderM/pull/22)(`AGENTS.md`/`GEMINI.md`) 처리 여부 결정, 필요 시 `0.8.4`/code 16 버전 업 및 서명 Release APK 재빌드. 실기기·TalkBack·16KB 실제 OS·공개 출시 승인은 `NOT_RUN`(`BLOCKED` 유지).
+
+## 2026-11-28 이전 — `0.8.3` (code 15) 열기·페이지 넘김 속도 4단계 전면 최적화 병합 및 서명 APK 검증 완료
 
 - **현재 상태**: 4단계 속도 구조 개편 [PR #17](https://github.com/LaceyLuv/BookreaderM/pull/17)(TXT 제로-리플로우·1:1 GPU 스와이프, `d29f2235`) → [PR #18](https://github.com/LaceyLuv/BookreaderM/pull/18)(TXT 즉시 열기·디스크 페이지 인덱스 캐시, `a7a8bc93`) → [PR #19](https://github.com/LaceyLuv/BookreaderM/pull/19)(EPUB `KnownLengthResource`/보호 XHTML 캐시·만화 ZIP 세션 재사용/프리페치, `65196ddf`) → [PR #20](https://github.com/LaceyLuv/BookreaderM/pull/20)(R8 최적화·리소스 축소·ART Baseline Profile·`0.8.3`/code 15, `fc4a72f0`)이 모두 `BookReader Mobile Checks` **236/236 PASS**(`46159914914`, `15269239260`, R8/Baseline Profile/unsigned 감사 포함) 및 `BookReader Mobile Device Tests` API 26·34·36 각각 **connected 87/87 + host 8/8 PASS**(`46159914886`, 1차 시도 3/3 PASS)로 `main`에 병합 완료됐다. Room 9 14개 테이블·`ReaderSettingsCodec` v1 유지, 열린 Issue·PR 0건.
 - **최신 서명 Release APK (`46161754690`, 아티팩트 `15269532979`):**

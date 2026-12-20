@@ -48,7 +48,11 @@ class AndroidLibraryArtwork(context:Context):LibraryArtwork {
                     when(book.format) {
                         BookFormat.TXT->Unit
                         BookFormat.EPUB->{
-                            val publication=SafeEpub.open(source)
+                            val publication=SafeEpub.open(
+                                file = source,
+                                cacheDirectory = File(app.cacheDir, "epub"),
+                                sourceSha256 = book.sourceSha256,
+                            )
                             try {
                                 metadata=ExtractedBookMetadata(publication.metadata.title,publication.metadata.authors.take(8).joinToString(", ") { it.name })
                                 val path=publication.linkWithRel("cover")?.url()?.path
@@ -63,9 +67,14 @@ class AndroidLibraryArtwork(context:Context):LibraryArtwork {
                             } finally { publication.close() }
                         }
                         BookFormat.COMIC->{
-                            val manifest=ComicManifest.inspect(source,book.sourceSha256,context::ensureActive)
-                            ComicImageDecoder(source,File(app.cacheDir,"library-cover-extract"),minOf(Runtime.getRuntime().maxMemory(),40L*1024*1024)).use { decoder ->
-                                for(path in manifest.entryKeys.take(8)) {
+                            val inspected=ComicManifest.inspectWithArchive(source,book.sourceSha256,context::ensureActive)
+                            ComicImageDecoder(
+                                source,
+                                File(app.cacheDir,"library-cover-extract"),
+                                minOf(Runtime.getRuntime().maxMemory(),40L*1024*1024),
+                                existingArchive = inspected.archive,
+                            ).use { decoder ->
+                                for(path in inspected.manifest.entryKeys.take(8)) {
                                     try {
                                         decoder.decode(path,384,576).use { image ->
                                             metadata=metadata.copy(coverKey=store.automatic { BoundedCoverImage.write(image.bitmap,it) })

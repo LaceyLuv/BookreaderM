@@ -473,6 +473,135 @@ class AppViewModelTest {
         assertEquals(globalAccess.stored, model.state.value.globalReaderSettings)
     }
 
+    @Test fun epubAndComicSourceUnavailableMarksBookAndRefreshesLibrary() = runTest(dispatcher) {
+        val comicBook = Book(
+            id = "comic-1", format = BookFormat.COMIC, title = "Comic Fixture",
+            originalDisplayName = "comic.cbz", managedRelativePath = "books/comic-1/original",
+            sourceSha256 = "b".repeat(64), sourceByteSize = 10, currentRevision = "comic-rev-1",
+            addedAt = 1, createdAt = 1, updatedAt = 1,
+        )
+        val epubBook = Book(
+            id = "epub-1", format = BookFormat.EPUB, title = "EPUB Fixture",
+            originalDisplayName = "book.epub", managedRelativePath = "books/epub-1/original",
+            sourceSha256 = "c".repeat(64), sourceByteSize = 10, currentRevision = "epub-rev-1",
+            addedAt = 1, createdAt = 1, updatedAt = 1,
+        )
+        val management = MemoryManagement()
+        var loads = 0
+        val noProgress = object : org.bookreader.mobile.reader.ReaderProgressAccess {
+            override fun lastDatabaseFailure(): org.bookreader.mobile.repository.DatabaseFailureDiagnostic? = null
+            override suspend fun load(bookId: String, revision: String) =
+                org.bookreader.mobile.repository.ProgressReadResult.Missing
+            override suspend fun startReadySession(
+                bookId: String,
+                revision: String,
+                restoredLocator: org.bookreader.mobile.locator.ContentLocator?,
+            ) = org.bookreader.mobile.repository.ReadySessionResult.Ready(
+                org.bookreader.mobile.repository.ProgressSession(bookId, revision, 1L),
+            )
+            override suspend fun save(event: org.bookreader.mobile.repository.ProgressWriteEvent) =
+                org.bookreader.mobile.repository.ProgressWriteResult.Committed
+            override suspend fun flush() = Unit
+        }
+        val noSettings = object : org.bookreader.mobile.reader.ReaderSettingsAccess {
+            override suspend fun load(bookId: String) = org.bookreader.mobile.settings.ReaderSettingsRead.Error
+            override suspend fun save(
+                expected: org.bookreader.mobile.settings.LoadedReaderSettings,
+                global: org.bookreader.mobile.settings.ReaderSettings,
+                book: org.bookreader.mobile.settings.BookReaderPreferences,
+            ) = org.bookreader.mobile.settings.ReaderSettingsWrite.ERROR
+        }
+        val noBookmarks = object : org.bookreader.mobile.epub.ArchiveBookmarkAccess {
+            override suspend fun load(
+                bookId: String,
+                revision: String,
+                cursor: org.bookreader.mobile.repository.BookmarkCursor?,
+            ) = org.bookreader.mobile.repository.BookmarkReadResult.Error
+            override suspend fun add(
+                id: String,
+                session: org.bookreader.mobile.repository.ProgressSession,
+                locator: org.bookreader.mobile.locator.ContentLocator,
+                label: String?,
+                now: Long,
+            ) = org.bookreader.mobile.repository.BookmarkWriteResult.ERROR
+            override suspend fun delete(bookId: String, id: String) =
+                org.bookreader.mobile.repository.BookmarkWriteResult.ERROR
+        }
+        val tempRoot = java.nio.file.Files.createTempDirectory("app-vm-archive-availability").toFile()
+        var lazyScriptLoads = 0
+        try {
+            val model = AppViewModel(
+                sessions = LibrarySessionFactory {
+                    LibrarySession(repository {
+                        loads++
+                        LibraryState.Content(listOf(comicBook, epubBook))
+                    }) {}
+                },
+                themes = MemoryThemes(),
+                ioDispatcher = dispatcher,
+                management = management,
+                comicFactory = { book, scope ->
+                    org.bookreader.mobile.comic.ComicReaderController(
+                        book = book,
+                        file = java.io.File(tempRoot, "missing.cbz"),
+                        cacheDirectory = java.io.File(tempRoot, "comic-cache"),
+                        verifySource = {
+                            throw org.bookreader.mobile.reader.ArchiveSourceException(
+                                BookAvailability.MISSING,
+                                "missing comic",
+                            )
+                        },
+                        access = noProgress,
+                        parent = scope,
+                        settingsAccess = noSettings,
+                        bookmarks = noBookmarks,
+                    )
+                },
+                epubFactory = { book, scope ->
+                    org.bookreader.mobile.epub.EpubReaderController(
+                        book = book,
+                        file = java.io.File(tempRoot, "corrupt.epub"),
+                        verifySource = {
+                            throw org.bookreader.mobile.reader.ArchiveSourceException(
+                                BookAvailability.CORRUPT,
+                                "corrupt epub",
+                            )
+                        },
+                        access = noProgress,
+                        parent = scope,
+                        settingsAccess = noSettings,
+                        bookmarkAccess = noBookmarks,
+                        fontStore = null,
+                        loadAnnotationScript = {
+                            lazyScriptLoads++
+                            ""
+                        },
+                    )
+                },
+            ).also(::own)
+            advanceUntilIdle()
+            val loadsAfterInit = loads
+
+            model.openBook(comicBook)
+            advanceUntilIdle()
+            assertEquals(listOf(comicBook.id to BookAvailability.MISSING), management.unavailable)
+            assertTrue("Expected library refresh after comic MISSING", loads > loadsAfterInit)
+
+            val loadsBeforeEpub = loads
+            model.openBook(epubBook)
+            advanceUntilIdle()
+            assertEquals(
+                listOf(comicBook.id to BookAvailability.MISSING, epubBook.id to BookAvailability.CORRUPT),
+                management.unavailable,
+            )
+            assertTrue("Expected library refresh after epub CORRUPT", loads > loadsBeforeEpub)
+            assertEquals("Annotation JS script must load lazily, not during openBook", 0, lazyScriptLoads)
+        } finally {
+            ownedModels.clear()
+            tempRoot.deleteRecursively()
+        }
+    }
+
     private fun importBook() = Book(id = "book-1", format = BookFormat.TXT, title = "fixture",
         originalDisplayName = "fixture.txt", managedRelativePath = "books/book-1/original",
         sourceSha256 = "a".repeat(64), sourceByteSize = 3, currentRevision = "revision-1",
@@ -482,6 +611,7 @@ class AppViewModelTest {
         var recovered: List<ImportResult> = emptyList()
         var selectedResult: ImportResult = ImportResult.Failure(ImportErrorCode.INVALID_TEXT)
         val selections = mutableListOf<Pair<String, String>>()
+        val unavailable = mutableListOf<Pair<String, BookAvailability>>()
         var sourceImports = 0
         var cancelFails = false
         var deleteFails = false
@@ -497,7 +627,9 @@ class AppViewModelTest {
         }
         override suspend fun preview(stagingPath: String) = emptyList<org.bookreader.mobile.encoding.TxtEncodingPreview>()
         override suspend fun cancelEncoding(jobId: String) { if (cancelFails) error("DB unavailable") }
-        override suspend fun markUnavailable(book: Book, availability: BookAvailability) = Unit
+        override suspend fun markUnavailable(book: Book, availability: BookAvailability) {
+            unavailable += book.id to availability
+        }
         override suspend fun delete(bookId: String, stopReading: suspend () -> Unit): DeleteResult {
             if (deleteFails) error("DB unavailable")
             return deleteAction?.invoke(stopReading) ?: DeleteResult.Deleted

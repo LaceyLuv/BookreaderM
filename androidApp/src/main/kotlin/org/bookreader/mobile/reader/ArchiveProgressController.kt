@@ -12,6 +12,7 @@ import org.bookreader.mobile.model.BookFormat
 import org.bookreader.mobile.repository.*
 
 enum class ArchiveReaderPhase { LOADING_PROGRESS, RESTORING, READY, REFLOWING, ERROR, CLOSED }
+class ArchiveSourceException(val availability: org.bookreader.mobile.model.BookAvailability, message: String) : Exception(message)
 data class ArchiveProgressState(val phase: ArchiveReaderPhase = ArchiveReaderPhase.LOADING_PROGRESS,
     val generation: Int = 0, val original: ContentLocator? = null, val accepted: ContentLocator? = null,
     val saveError: Boolean = false)
