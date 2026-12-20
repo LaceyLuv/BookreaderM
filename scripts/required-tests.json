@@ -359,6 +359,22 @@
     [
       "org.bookreader.mobile.backup.ReadingBackupFileTest",
       "v2BundleRejectsFutureVersionTraversalSymlinkTamperingSizeMismatchAndTrailingBytes"
+    ],
+    [
+      "org.bookreader.mobile.ui.AppViewModelTest",
+      "firstLaunchOnboardingAdvancesTwoStepsPreservesExistingGlobalSettingsAndDoesNotReappear"
+    ],
+    [
+      "org.bookreader.mobile.ui.AppViewModelTest",
+      "onboardingFailureFailsClosedWithoutMarkingCompletedOrOverwritingSettings"
+    ],
+    [
+      "org.bookreader.mobile.ui.AppViewModelTest",
+      "settingsTabGlobalReaderUpdatesPersistAndPreserveOtherFields"
+    ],
+    [
+      "org.bookreader.mobile.reader.TxtReaderControllerTest",
+      "nonLayoutSettingsSaveKeepsReadyWithoutReflowWhileLayoutChangeReflows"
     ]
   ],
   "shared-jvm": [
@@ -849,6 +865,10 @@
     [
       "org.bookreader.mobile.backup.BackupAssetCoordinatorTest",
       "crashCheckpointsAcrossPlanningCommitAndPromotionResumeIdempotently"
+    ],
+    [
+      "org.bookreader.mobile.settings.ReaderSettingsRepositoryTest",
+      "globalSettingsRoundTripOnEmptyLibrarySupportsSettingsGestureAndRejectsInvalidOrStaleWrites"
     ]
   ],
   "android-device": [
@@ -1199,6 +1219,34 @@
     [
       "org.bookreader.mobile.comic.ComicImageDecoderTest",
       "reusedArchiveAndInMemoryDecodePreserveBudgetAndBrokenEntryRecovery"
+    ],
+    [
+      "org.bookreader.mobile.ui.AndroidThemeStoreTest",
+      "onboardingCompletionPersistsAcrossStoreInstancesAndCorruptValueFailsClosed"
+    ],
+    [
+      "org.bookreader.mobile.ui.BookReaderScreenTest",
+      "onboardingAndGlobalSettingsExposeBothChoices"
+    ],
+    [
+      "org.bookreader.mobile.reader.ReaderGestureSurfaceTest",
+      "doubleTapOpensSettingsOnceWithoutSingleTap"
+    ],
+    [
+      "org.bookreader.mobile.reader.ReaderGestureSurfaceTest",
+      "longPressOnlyOpensOnMarginWithoutFollowUpTap"
+    ],
+    [
+      "org.bookreader.mobile.reader.TxtReaderFlowTest",
+      "marginHoldOpensSettingsWhileTextHoldPreservesSelectionAndProgress"
+    ],
+    [
+      "org.bookreader.mobile.epub.EpubReaderFlowTest",
+      "doubleTapOpensReaderSettingsWithoutTurningEpubPage"
+    ],
+    [
+      "org.bookreader.mobile.reader.TxtPageReflowTest",
+      "subLineViewportChangeAndThemeToggleNeverDeadlockReflow"
     ]
   ],
   "android-host": [

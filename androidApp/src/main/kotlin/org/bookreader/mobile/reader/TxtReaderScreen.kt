@@ -79,6 +79,7 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
         fontSize = settings.fontSizeSp.sp, lineHeight = (settings.fontSizeSp * settings.lineHeight).sp,
         letterSpacing = settings.letterSpacingEm.em, localeList = LocaleList.current,
         platformStyle = PlatformTextStyle(includeFontPadding = false), lineBreak = LineBreak.Simple, hyphens = Hyphens.None)
+    val layoutTypography = remember(typography) { typography.copy(color = androidx.compose.ui.graphics.Color.Unspecified) }
     val pageLabel = txtPageLabel(controller, state, typography, with(density) {
         IntSize((bodyViewport.width - settings.marginDp.dp.roundToPx() * 2).coerceAtLeast(0),
             (bodyViewport.height - 24.dp.roundToPx()).coerceAtLeast(0))
@@ -104,12 +105,12 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
     val highlights = if (annotationState.ready) annotationState.entries else emptyList()
     LaunchedEffect(controller, state.phase, state.cache.complete) { controller.annotations.load() }
     val toolsState = controller.tools.state.collectAsStateWithLifecycle().value
-    val layouts = remember(controller, state.restoreGeneration, typography, density, viewport) {
+    val layouts = remember(controller, state.restoreGeneration, layoutTypography, density, viewport) {
         mutableStateMapOf<Int, TextLayoutResult>()
     }
-    val previousTypography = remember(controller) { arrayOf(Triple(density.density, density.fontScale, typography)) }
-    LaunchedEffect(density.density, density.fontScale, typography) {
-        val changed = Triple(density.density, density.fontScale, typography)
+    val previousTypography = remember(controller) { arrayOf(Triple(density.density, density.fontScale, layoutTypography)) }
+    LaunchedEffect(density.density, density.fontScale, layoutTypography) {
+        val changed = Triple(density.density, density.fontScale, layoutTypography)
         if (previousTypography[0] != changed) controller.beginReflow()
         previousTypography[0] = changed
     }
@@ -144,7 +145,7 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
         onDispose { lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(controller, state.restoreGeneration, state.phase, scrollMode, typography, density, viewport) {
+    LaunchedEffect(controller, state.restoreGeneration, state.phase, scrollMode, layoutTypography, density, viewport) {
         if (!scrollMode) return@LaunchedEffect
         if (state.phase != TxtReaderPhase.RESTORING && state.phase != TxtReaderPhase.REFLOWING)
             return@LaunchedEffect
@@ -174,7 +175,7 @@ fun TxtReaderScreen(controller: TxtReaderController, onClose: () -> Unit) {
         controller.restored(generation)
     }
 
-    LaunchedEffect(controller, state.restoreGeneration, scrollMode, typography, density, viewport) {
+    LaunchedEffect(controller, state.restoreGeneration, scrollMode, layoutTypography, density, viewport) {
         if (!scrollMode) return@LaunchedEffect
         var userMovement = false
         snapshotFlow {

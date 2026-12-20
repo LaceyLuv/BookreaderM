@@ -39,6 +39,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17.0.16+8'
+          cache: 'gradle'
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
         with:
           cmdline-tools-version: '13114758' # command-line tools 19.0
@@ -56,6 +57,12 @@ jobs:
           export GRADLE_USER_HOME="$HOME/.gradle"
           sudo --preserve-env=HOME,JAVA_HOME,ANDROID_HOME,ANDROID_SDK_ROOT,PATH,GRADLE_USER_HOME \
             ./scripts/enospc-check.sh 2>&1 | tee build/enospc-evidence/check.log
+      - name: Restore Gradle cache and workspace ownership after ENOSPC check
+        if: always()
+        run: |
+          for p in "$HOME/.gradle" build shared/build; do
+            if [ -e "$p" ]; then sudo chown -R "$(id -u):$(id -g)" "$p"; fi
+          done
       - name: Upload APK, test reports and command evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
