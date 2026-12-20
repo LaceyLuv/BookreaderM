@@ -14,7 +14,6 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
-import java.io.InputStream
 import android.os.StatFs
 import android.provider.OpenableColumns
 import android.system.ErrnoException
@@ -98,51 +97,46 @@ class AndroidManagedImportFiles(private val context: Context) : ManagedImportFil
         }
         return mapIo {
             cancellableProvider { signal ->
-            val asset = try { context.contentResolver.openAssetFileDescriptor(uri, "r", signal) }
-                catch (_: java.io.FileNotFoundException) {
-                    currentCoroutineContext().ensureActive()
-                    throw ImportFailure(ImportErrorCode.SOURCE_UNAVAILABLE)
-                } ?: throw ImportFailure(ImportErrorCode.SOURCE_UNAVAILABLE)
-            asset.use { descriptor ->
-            val input = descriptor.createInputStream()
-            val watcher = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
-                try { awaitCancellation() } finally { runCatching { input.close() }; runCatching { descriptor.close() } }
-            }
-            try {
-            input.use {
-                FileOutputStream(target).use { output ->
-                    val hash = MessageDigest.getInstance("SHA-256")
-                    val buffer = ByteArray(64 * 1024)
-                    var copied = 0L
-                    var lastReported = 0L
-                    while (true) {
+                val asset = try { context.contentResolver.openAssetFileDescriptor(uri, "r", signal) }
+                    catch (_: java.io.FileNotFoundException) {
                         currentCoroutineContext().ensureActive()
-                        val poll = StructPollfd().apply {
-                            fd = descriptor.parcelFileDescriptor.fileDescriptor
-                            events = OsConstants.POLLIN.toShort()
+                        throw ImportFailure(ImportErrorCode.SOURCE_UNAVAILABLE)
+                    } ?: throw ImportFailure(ImportErrorCode.SOURCE_UNAVAILABLE)
+                asset.use { descriptor ->
+                    // Only the polling coroutine closes the stream and descriptor.
+                    descriptor.createInputStream().use { input ->
+                        FileOutputStream(target).use { output ->
+                            val hash = MessageDigest.getInstance("SHA-256")
+                            val buffer = ByteArray(64 * 1024)
+                            var copied = 0L
+                            var lastReported = 0L
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val poll = StructPollfd().apply {
+                                    fd = descriptor.parcelFileDescriptor.fileDescriptor
+                                    events = OsConstants.POLLIN.toShort()
+                                }
+                                if (Os.poll(arrayOf(poll), 200) == 0) continue
+                                currentCoroutineContext().ensureActive()
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                if (count == 0) continue
+                                copied += count
+                                if (copied > maxBytes) throw ImportFailure(ImportErrorCode.TOO_LARGE)
+                                if (StatFs(root.path).availableBytes < count + RESERVE_BYTES) {
+                                    throw ImportFailure(ImportErrorCode.DISK_FULL)
+                                }
+                                output.write(buffer, 0, count)
+                                hash.update(buffer, 0, count)
+                                if (lastReported == 0L || copied - lastReported >= 256 * 1024) { onBytes(copied); lastReported = copied }
+                            }
+                            output.fd.sync()
+                            syncDirectory(target.parentFile!!)
+                            onBytes(copied)
+                            FileFingerprint(hash.digest().hex(), copied)
                         }
-                        if (Os.poll(arrayOf(poll), 200) == 0) continue
-                        currentCoroutineContext().ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        if (count == 0) continue
-                        copied += count
-                        if (copied > maxBytes) throw ImportFailure(ImportErrorCode.TOO_LARGE)
-                        if (StatFs(root.path).availableBytes < count + RESERVE_BYTES) {
-                            throw ImportFailure(ImportErrorCode.DISK_FULL)
-                        }
-                        output.write(buffer, 0, count)
-                        hash.update(buffer, 0, count)
-                        if (lastReported == 0L || copied - lastReported >= 256 * 1024) { onBytes(copied); lastReported = copied }
                     }
-                    output.fd.sync()
-                    syncDirectory(target.parentFile!!)
-                    onBytes(copied)
-                    FileFingerprint(hash.digest().hex(), copied)
                 }
-            }
-            } finally { watcher.cancel() }
-            }
             }
         }
     }
@@ -249,7 +243,11 @@ class AndroidManagedImportFiles(private val context: Context) : ManagedImportFil
             if (file.exists() && !file.delete()) throw ImportFailure(ImportErrorCode.FILE_IO)
             file.parentFile?.let { parent ->
                 if (parent.exists()) syncDirectory(parent)
-                if (parent != root && parent.list()?.isEmpty() == true) parent.delete()
+                // Only books/<uuid> is private to this entry. A concurrent move may
+                // still need to fsync imports even after moving its last staging file.
+                if (parent.parentFile == File(root, "books") && parent.list()?.isEmpty() == true) {
+                    parent.delete()
+                }
             }
         }
     }
