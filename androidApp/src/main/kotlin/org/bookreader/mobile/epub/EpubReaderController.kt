@@ -30,6 +30,77 @@ interface ArchiveBookmarkAccess {
     suspend fun delete(bookId: String, id: String): BookmarkWriteResult
 }
 
+/** One instance per reader, confined to the owner's UI scope. */
+internal class ArchiveBookmarkController(
+    private val book: Book,
+    private val access: ArchiveBookmarkAccess,
+    private val scope: CoroutineScope,
+    private val onPage: (List<Bookmark>, BookmarkCursor?) -> Unit,
+    private val onError: () -> Unit,
+) {
+    private val loads = SupervisorJob(scope.coroutineContext[Job])
+    private val loadScope = CoroutineScope(scope.coroutineContext + loads)
+    private var bookmarkLoadJob: Job? = null
+    private var bookmarkLoadGeneration = 0L
+
+    fun load(more: Boolean = false, existing: List<Bookmark> = emptyList(), next: BookmarkCursor? = null) {
+        if (!loads.isActive || (more && existing.size >= 1000)) return
+        val cursor = if (more) next ?: return else null
+        val generation = ++bookmarkLoadGeneration
+        bookmarkLoadJob?.cancel()
+        val job = loadScope.launch(start = CoroutineStart.LAZY) {
+            val read = try {
+                access.load(book.id, requireNotNull(book.currentRevision), cursor)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                BookmarkReadResult.Error
+            }
+            if (!isActive || generation != bookmarkLoadGeneration) return@launch
+            when (read) {
+                is BookmarkReadResult.Ready -> {
+                    val page = (if (more) existing + read.bookmarks else read.bookmarks).take(1000)
+                    onPage(page, read.next.takeIf { page.size < 1000 })
+                }
+                BookmarkReadResult.Error -> onError()
+            }
+        }
+        bookmarkLoadJob = job
+        job.start()
+    }
+
+    fun write(operation: suspend () -> BookmarkWriteResult) {
+        if (!loads.isActive) return
+        scope.launch {
+            if (!loads.isActive) return@launch
+            val result = try {
+                operation()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                BookmarkWriteResult.ERROR
+            }
+            if (!isActive || !loads.isActive) return@launch
+            if (result == BookmarkWriteResult.COMMITTED) load() else onError()
+        }
+    }
+
+    suspend fun close() {
+        bookmarkLoadGeneration++
+        // Join superseded requests too, including a store finishing non-cancellable I/O.
+        loads.cancelAndJoin()
+        bookmarkLoadJob = null
+    }
+}
+
+internal suspend fun ArchiveBookmarkAccess.addBookmark(
+    session: ProgressSession, locator: EpubLocator, title: String?, position: Int?,
+    totalPositions: Int?, totalProgression: Double?,
+): BookmarkWriteResult {
+    val label = formatEpubBookmarkLabel(title, position, totalPositions, totalProgression)
+    return add(java.util.UUID.randomUUID().toString(), session, locator, label, System.currentTimeMillis())
+}
+
 data class EpubReaderUi(val opened: Boolean = false, val error: String? = null,
     val sourceAvailability: org.bookreader.mobile.model.BookAvailability? = null,
     val currentPosition: Int? = null, val totalPositions: Int? = null,
@@ -52,6 +123,12 @@ class EpubReaderController(val book: Book, private val file: File, private val v
     val progress = ArchiveProgressController(book, access, scope)
     private val mutableState = MutableStateFlow(EpubReaderUi())
     val state = mutableState.asStateFlow()
+    private val bookmarkController = ArchiveBookmarkController(book, bookmarkAccess, scope,
+        onPage = { page, cursor ->
+            mutableState.update { it.copy(bookmarks = page, bookmarkCursor = cursor, bookmarkError = false) }
+        },
+        onError = { mutableState.update { it.copy(bookmarkError = true) } },
+    )
     private val ownedPublication = java.util.concurrent.atomic.AtomicReference<Publication?>(null)
     var publication: Publication?
         get() = ownedPublication.get()
@@ -294,30 +371,34 @@ class EpubReaderController(val book: Book, private val file: File, private val v
     }
     fun cancelSearch() { queryGeneration++; searchJob?.cancel(); mutableState.update { it.copy(searching = false) } }
     fun loadBookmarks(more: Boolean = false) {
-        val cursor = if (more) state.value.bookmarkCursor ?: return else null
-        scope.launch {
-            when (val read = bookmarkAccess.load(book.id, requireNotNull(book.currentRevision), cursor)) {
-                is BookmarkReadResult.Ready -> mutableState.update { it.copy(bookmarks = read.bookmarks,
-                    bookmarkCursor = read.next, bookmarkError = false) }
-                BookmarkReadResult.Error -> mutableState.update { it.copy(bookmarkError = true) }
-            }
-        }
+        if (closing) return
+        val ui = state.value
+        bookmarkController.load(more, ui.bookmarks, ui.bookmarkCursor)
     }
+
     fun addBookmark() {
+        if (closing) return
         val session = progress.readySession() ?: return
-        val locator = initialLocator() ?: host?.currentLocator?.value ?: return
-        scope.launch {
-            try {
-                val result = bookmarkAccess.add(java.util.UUID.randomUUID().toString(), session, canonical(locator), null, System.currentTimeMillis())
-                if (result == BookmarkWriteResult.COMMITTED) loadBookmarks() else mutableState.update { it.copy(bookmarkError = true) }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { mutableState.update { it.copy(bookmarkError = true) } }
+        val locator = try {
+            initialLocator() ?: host?.currentLocator?.value ?: return
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            mutableState.update { it.copy(bookmarkError = true) }
+            return
+        }
+        val totalPositions = state.value.totalPositions
+        bookmarkController.write {
+            bookmarkAccess.addBookmark(session, canonical(locator), locator.title, locator.locations.position,
+                totalPositions, locator.locations.totalProgression)
         }
     }
-    fun deleteBookmark(id: String) { scope.launch {
-        if (bookmarkAccess.delete(book.id, id) == BookmarkWriteResult.COMMITTED) loadBookmarks()
-        else mutableState.update { it.copy(bookmarkError = true) }
-    } }
+
+    fun deleteBookmark(id: String) {
+        if (closing) return
+        bookmarkController.write { bookmarkAccess.delete(book.id, id) }
+    }
+
     fun goBookmark(bookmark: Bookmark) {
         try { navigate(sdk(requireNotNull(bookmark.locator as? EpubLocator))) }
         catch (_: Exception) { mutableState.update { it.copy(bookmarkError = true) } }
@@ -397,7 +478,10 @@ class EpubReaderController(val book: Book, private val file: File, private val v
         seekJob?.cancel(); captureJob?.cancel(); restoreTimeout?.cancel()
         openJob.cancel(); searchJob?.cancel(); settingsJob?.cancel()
         detachHost?.invoke(); detachHost = null; host = null
-        try { openJob.join(); searchJob?.join(); settingsJob?.join(); progress.close() }
+        try {
+            bookmarkController.close()
+            openJob.join(); searchJob?.join(); settingsJob?.join(); progress.close()
+        }
         finally { ownedPublication.getAndSet(null)?.close(); lifetime.cancel() }
     }
 }

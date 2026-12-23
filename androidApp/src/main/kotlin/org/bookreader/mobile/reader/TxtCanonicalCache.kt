@@ -7,6 +7,7 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.nio.channels.ClosedChannelException
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 import java.security.DigestInputStream
@@ -32,7 +33,15 @@ data class TxtCacheSnapshot(
 )
 
 /** Derived cache only. The private original and database are never modified here. */
-class TxtCanonicalCache(private val book: Book, private val directory: File) : Closeable {
+class TxtCanonicalCache internal constructor(
+    private val book: Book,
+    private val directory: File,
+    private val readAt: (FileChannel, ByteBuffer, Long) -> Int,
+) : Closeable {
+    constructor(book: Book, directory: File) : this(book, directory, { channel, buffer, position ->
+        channel.read(buffer, position)
+    })
+
     private val revision = requireNotNull(book.currentRevision)
     private val key = MessageDigest.getInstance("SHA-256").digest(revision.toByteArray())
         .joinToString("") { "%02x".format(it) }
@@ -40,8 +49,26 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) : C
     private val marker = File(directory, "$key-v$VERSION.index")
     private var readable: File = canonical
     private val channelLock = Any()
-    private var openChannelFile: File? = null
-    private var openChannel: FileChannel? = null
+    private var closed = false
+    private var openChannel: ManagedChannel? = null
+
+    // All reference changes run under channelLock. The slot owns the initial reference.
+    private class ManagedChannel(val file: File) {
+        val channel = FileChannel.open(file.toPath(), StandardOpenOption.READ)
+        private var references = 1
+
+        fun tryAcquire(): Boolean {
+            if (references == 0 || !channel.isOpen) return false
+            references++
+            return true
+        }
+
+        fun release() {
+            check(references > 0)
+            if (--references == 0) runCatching { channel.close() }
+        }
+    }
+
     private var current = TxtCacheSnapshot()
     private val textLru = object : LinkedHashMap<Int, String>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, String>?): Boolean = size > 8
@@ -51,36 +78,49 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) : C
 
     @Synchronized fun snapshot(): TxtCacheSnapshot = current
 
-    override fun close() {
-        closeChannel()
+    override fun close() = synchronized(channelLock) {
+        closed = true
+        detachChannel()
     }
 
-    private fun closeChannel() {
-        synchronized(channelLock) {
-            runCatching { openChannel?.close() }
-            openChannel = null
-            openChannelFile = null
-        }
+    private fun ensureOpen() = synchronized(channelLock) {
+        if (closed) throw ClosedChannelException()
     }
 
-    private fun readUtf16Bytes(target: File, byteOffset: Long, byteLength: Int): ByteArray {
-        val bytes = ByteArray(byteLength)
-        val buffer = ByteBuffer.wrap(bytes)
-        val channel = synchronized(channelLock) {
-            if (openChannel == null || openChannelFile != target || openChannel?.isOpen != true) {
-                runCatching { openChannel?.close() }
-                openChannelFile = target
-                openChannel = FileChannel.open(target.toPath(), StandardOpenOption.READ)
+    private fun closeChannel() = synchronized(channelLock) { detachChannel() }
+
+    private fun detachChannel() {
+        val old = openChannel
+        openChannel = null
+        old?.release()
+    }
+
+    // Acquire while holding the snapshot monitor so rename cannot invalidate the path.
+    private fun acquireChannel(): ManagedChannel = synchronized(channelLock) {
+        if (closed) throw ClosedChannelException()
+        val cached = openChannel
+        if (cached != null && cached.file == readable && cached.tryAcquire()) return@synchronized cached
+        detachChannel()
+        val fresh = ManagedChannel(readable)
+        check(fresh.tryAcquire())
+        openChannel = fresh
+        fresh
+    }
+
+    private fun readUtf16Bytes(lease: ManagedChannel, byteOffset: Long, byteLength: Int): ByteArray {
+        try {
+            val bytes = ByteArray(byteLength)
+            val buffer = ByteBuffer.wrap(bytes)
+            var position = byteOffset
+            while (buffer.hasRemaining()) {
+                val read = readAt(lease.channel, buffer, position)
+                if (read < 0) throw java.io.EOFException("Unexpected EOF in canonical cache")
+                position += read
             }
-            requireNotNull(openChannel)
+            return bytes
+        } finally {
+            synchronized(channelLock) { lease.release() }
         }
-        var position = byteOffset
-        while (buffer.hasRemaining()) {
-            val read = channel.read(buffer, position)
-            if (read < 0) throw java.io.EOFException("Unexpected EOF in canonical cache")
-            position += read
-        }
-        return bytes
     }
 
     private fun decodeUtf16Le(bytes: ByteArray, charCount: Int): CharArray =
@@ -90,6 +130,7 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) : C
 
     /** A percentage seek lands on the same bounded grapheme boundaries as the canonical fragments. */
     @Synchronized fun anchorAtOrBefore(offset: Long): Long {
+        ensureOpen()
         require(current.complete && offset in 0..current.committedLength)
         if (offset == current.committedLength) return offset
         val index = fragmentFor(offset)
@@ -102,6 +143,7 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) : C
 
     /** Bounded canonical window; a cache fragment never inserts a paragraph boundary. */
     @Synchronized fun readRange(start: Long, maxUnits: Int): String {
+        ensureOpen()
         require(maxUnits in 1..65_536 && start in 0..current.committedLength)
         val count = minOf(maxUnits.toLong(), current.committedLength - start).toInt()
         if (count == 0) return ""
@@ -119,7 +161,7 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) : C
         } else {
             count
         }
-        val bytes = readUtf16Bytes(readable, start * 2, fetch * 2)
+        val bytes = readUtf16Bytes(acquireChannel(), start * 2, fetch * 2)
         val chars = decodeUtf16Le(bytes, fetch)
         require(chars.isEmpty() || !chars.first().isLowSurrogate()) { "Invalid canonical boundary" }
         val loaded = String(chars)
@@ -136,11 +178,15 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) : C
      * with the foreground page reader's synchronized rolling window.
      */
     fun readRangeIndependent(start: Long, maxUnits: Int): String {
-        val (snap, target) = synchronized(this) { current to readable }
-        require(maxUnits in 1..65_536 && start in 0..snap.committedLength)
-        val count = minOf(maxUnits.toLong(), snap.committedLength - start).toInt()
-        if (count == 0) return ""
-        val bytes = readUtf16Bytes(target, start * 2, count * 2)
+        val count: Int
+        val lease = synchronized(this) {
+            ensureOpen()
+            require(maxUnits in 1..65_536 && start in 0..current.committedLength)
+            count = minOf(maxUnits.toLong(), current.committedLength - start).toInt()
+            if (count == 0) return ""
+            acquireChannel()
+        }
+        val bytes = readUtf16Bytes(lease, start * 2, count * 2)
         val chars = decodeUtf16Le(bytes, count)
         require(chars.isEmpty() || !chars.first().isLowSurrogate()) { "Invalid canonical boundary" }
         val end = if (chars[count - 1].isHighSurrogate()) count - 1 else count
@@ -148,9 +194,10 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) : C
     }
 
     @Synchronized fun readFragment(index: Int): String {
+        ensureOpen()
         textLru[index]?.let { return it }
         val fragment = current.fragments[index]
-        val bytes = readUtf16Bytes(readable, fragment.start * 2, fragment.length * 2)
+        val bytes = readUtf16Bytes(acquireChannel(), fragment.start * 2, fragment.length * 2)
         val chars = decodeUtf16Le(bytes, fragment.length)
         return String(chars).also { textLru[index] = it }
     }
@@ -169,6 +216,7 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) : C
     }
 
     fun openOrBuild(original: File, checkCancellation: () -> Unit, publish: (TxtCacheSnapshot) -> Unit) {
+        ensureOpen()
         require(book.normalizationVersion == 1) { "Unsupported normalization version" }
         if (!original.isFile) throw TxtSourceException(BookAvailability.MISSING)
         if (original.length() != book.sourceByteSize) throw TxtSourceException(BookAvailability.CORRUPT)
@@ -292,7 +340,7 @@ class TxtCanonicalCache(private val book: Book, private val directory: File) : C
                 fragments.forEach { index.writeLong(it.start); index.writeInt(it.length) }
             }
             synchronized(this) {
-                // Close any early-display handle on temporary before renaming to canonical.
+                // Retire the temporary slot. Existing reads keep their handle across rename.
                 closeChannel()
                 // The completion index is published last; partial files never count as READY.
                 check(temporary.renameTo(canonical)) { "Cannot publish canonical cache" }

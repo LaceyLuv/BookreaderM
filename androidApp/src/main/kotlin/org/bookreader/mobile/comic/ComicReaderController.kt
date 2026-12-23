@@ -7,12 +7,21 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.bookreader.mobile.epub.ArchiveBookmarkAccess
+import org.bookreader.mobile.epub.ArchiveBookmarkController
 import org.bookreader.mobile.locator.ComicLocator
 import org.bookreader.mobile.locator.ComicLocatorPayload
 import org.bookreader.mobile.model.Book
 import org.bookreader.mobile.reader.*
 import org.bookreader.mobile.repository.*
 import org.bookreader.mobile.settings.*
+
+internal suspend fun ArchiveBookmarkAccess.addBookmark(
+    session: ProgressSession, locator: ComicLocator, manifest: ComicManifest, fallbackIndex: Int,
+): BookmarkWriteResult {
+    val index = manifest.indexOf(locator.payload.entryKey).takeIf { it >= 0 } ?: fallbackIndex
+    val label = formatComicBookmarkLabel(index, manifest.entryKeys.size)
+    return add(java.util.UUID.randomUUID().toString(), session, locator, label, System.currentTimeMillis())
+}
 
 data class ComicReaderUi(val manifest: ComicManifest? = null, val index: Int = 0,
     val fatalError: Boolean = false,
@@ -33,6 +42,12 @@ class ComicReaderController(val book: Book, private val file: File, private val 
     val progress = ArchiveProgressController(book, access, scope)
     private val mutableState = MutableStateFlow(ComicReaderUi())
     val state = mutableState.asStateFlow()
+    private val bookmarkController = ArchiveBookmarkController(book, bookmarks, scope,
+        onPage = { page, cursor ->
+            mutableState.update { it.copy(bookmarks = page, bookmarkCursor = cursor, bookmarkError = false) }
+        },
+        onError = { mutableState.update { it.copy(bookmarkError = true) } },
+    )
     private val decoder = AtomicReference<ComicImageDecoder?>(null)
     private val prefetchCache = LinkedHashMap<PrefetchKey, ComicImage>()
     @Volatile private var lastViewport: Pair<Int, Int>? = null
@@ -300,20 +315,23 @@ class ComicReaderController(val book: Book, private val file: File, private val 
             ReaderSettingsRead.Error -> mutableState.update { it.copy(settingsError = true) }
         }
     } }
-    fun loadBookmarks(more: Boolean = false) { val cursor = if (more) state.value.bookmarkCursor ?: return else null
-        scope.launch { when (val read = bookmarks.load(book.id, requireNotNull(book.currentRevision), cursor)) {
-            is BookmarkReadResult.Ready -> mutableState.update { it.copy(bookmarks = read.bookmarks, bookmarkCursor = read.next, bookmarkError = false) }
-            BookmarkReadResult.Error -> mutableState.update { it.copy(bookmarkError = true) }
-        } }
+    fun loadBookmarks(more: Boolean = false) {
+        if (closing) return
+        val ui = state.value
+        bookmarkController.load(more, ui.bookmarks, ui.bookmarkCursor)
     }
+
     fun addBookmark() {
+        if (closing) return
         val session = progress.readySession() ?: return
-        val locator = progress.state.value.accepted ?: state.value.manifest?.entryKeys?.getOrNull(state.value.index)?.let {
-            ComicLocator(requireNotNull(book.currentRevision), ComicLocatorPayload(it, imageIndexHint = state.value.index))
+        val ui = state.value
+        val manifest = ui.manifest ?: return
+        val locator = progress.state.value.accepted as? ComicLocator ?: manifest.entryKeys.getOrNull(ui.index)?.let {
+            ComicLocator(requireNotNull(book.currentRevision), ComicLocatorPayload(it, imageIndexHint = ui.index))
         } ?: return
-        scope.launch { if (bookmarks.add(java.util.UUID.randomUUID().toString(), session, locator, null, System.currentTimeMillis()) == BookmarkWriteResult.COMMITTED) loadBookmarks()
-            else mutableState.update { it.copy(bookmarkError = true) } }
+        bookmarkController.write { bookmarks.addBookmark(session, locator, manifest, ui.index) }
     }
+
     fun goBookmark(value: Bookmark) {
         val locator = value.locator as? ComicLocator
         val index = locator?.let { state.value.manifest?.indexOf(it.payload.entryKey) } ?: -1
@@ -321,14 +339,17 @@ class ComicReaderController(val book: Book, private val file: File, private val 
         rememberOrigin()
         goIndex(index, locator?.payload)
     }
-    fun deleteBookmark(id: String) { scope.launch {
-        if (bookmarks.delete(book.id, id) == BookmarkWriteResult.COMMITTED) loadBookmarks()
-        else mutableState.update { it.copy(bookmarkError = true) }
-    } }
+    fun deleteBookmark(id: String) {
+        if (closing) return
+        bookmarkController.write { bookmarks.delete(book.id, id) }
+    }
     suspend fun close() = closeMutex.withLock {
         if (closing) return@withLock
         closing = true; opening.cancel(); settingsJob?.cancel(); prefetchJob?.cancel()
-        try { opening.join(); settingsJob?.join(); prefetchJob?.join(); progress.close() }
+        try {
+            bookmarkController.close()
+            opening.join(); settingsJob?.join(); prefetchJob?.join(); progress.close()
+        }
         finally { clearPrefetchCache(); decoder.getAndSet(null)?.close(); lifetime.cancel() }
     }
 }

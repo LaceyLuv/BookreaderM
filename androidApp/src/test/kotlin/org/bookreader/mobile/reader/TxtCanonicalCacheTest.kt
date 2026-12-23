@@ -1,7 +1,12 @@
 package org.bookreader.mobile.reader
 
 import java.io.File
+import java.nio.channels.ClosedChannelException
+import java.nio.channels.FileChannel
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.bookreader.mobile.model.Book
 import org.bookreader.mobile.model.BookFormat
 import org.junit.Assert.*
@@ -180,6 +185,80 @@ class TxtCanonicalCacheTest {
             val tailStart = (content.length - 64).toLong()
             assertEquals(content.substring(tailStart.toInt()), reopened.readRangeIndependent(tailStart, 64))
         }
+    }
+
+    @Test fun independentReadsKeepTemporaryAndCanonicalHandlesUntilTheirLastRelease() {
+        val original = temporary.newFile("leases.txt")
+        val content = "한글ab".repeat(TxtCanonicalCache.MAX_FRAGMENT)
+        original.writeText(content)
+        val folder = temporary.newFolder("leases")
+        val pool = Executors.newFixedThreadPool(3)
+        val temporaryReads = CountDownLatch(2)
+        val canonicalRead = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val handles = java.util.concurrent.ConcurrentLinkedQueue<FileChannel>()
+        val cache = TxtCanonicalCache(book(original), folder) { channel, buffer, position ->
+            if (position != 0L && buffer.position() == 0) {
+                handles.add(channel)
+                if (position == 6L) canonicalRead.countDown() else temporaryReads.countDown()
+                check(resume.await(10, TimeUnit.SECONDS))
+            }
+            channel.read(buffer, position)
+        }
+        try {
+            val reads = mutableListOf<java.util.concurrent.Future<String>>()
+            cache.openOrBuild(original, {}) { snapshot ->
+                if (!snapshot.complete && reads.isEmpty()) {
+                    assertEquals(content.take(128), cache.readRangeIndependent(0, 128))
+                    for (start in 1..2) {
+                        reads += pool.submit<String> {
+                            cache.readRangeIndependent(start.toLong(), 128)
+                        }
+                    }
+                    assertTrue(temporaryReads.await(5, TimeUnit.SECONDS))
+                }
+            }
+            assertTrue(cache.snapshot().complete)
+            assertEquals(content.take(128), cache.readRange(0, 128))
+            assertEquals(content.take(cache.snapshot().fragments.first().length), cache.readFragment(0))
+            reads += pool.submit<String> { cache.readRangeIndependent(3, 128) }
+            assertTrue(canonicalRead.await(5, TimeUnit.SECONDS))
+            val channels = handles.toList()
+            assertSame(channels[0], channels[1])
+            assertNotSame(channels[0], channels[2])
+            cache.close()
+            cache.close()
+            assertTrue(channels.all { it.isOpen })
+            assertThrows(ClosedChannelException::class.java) { cache.readRangeIndependent(0, 1) }
+            assertThrows(ClosedChannelException::class.java) { cache.readRangeIndependent(content.length.toLong(), 1) }
+            assertThrows(ClosedChannelException::class.java) { cache.readRange(0, 1) }
+            assertThrows(ClosedChannelException::class.java) { cache.readFragment(0) }
+            resume.countDown()
+            reads.forEachIndexed { index, read ->
+                assertEquals(content.substring(index + 1, index + 129), read.get(5, TimeUnit.SECONDS))
+            }
+            assertTrue(channels.none { it.isOpen })
+        } finally {
+            resume.countDown()
+            cache.close()
+            pool.shutdown()
+            assertTrue(pool.awaitTermination(15, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test fun failedIndependentReadReleasesItsLease() {
+        val original = temporary.newFile("read-failure.txt").apply { writeText("fixture") }
+        lateinit var handle: FileChannel
+        val cache = TxtCanonicalCache(book(original), temporary.newFolder("read-failure")) { channel, _, _ ->
+            handle = channel
+            throw java.io.IOException("fixture")
+        }
+        cache.use {
+            it.openOrBuild(original, {}) {}
+            assertThrows(java.io.IOException::class.java) { cache.readRangeIndependent(0, 1) }
+            assertTrue(handle.isOpen)
+        }
+        assertFalse(handle.isOpen)
     }
 
     private fun book(file: File) = Book(
