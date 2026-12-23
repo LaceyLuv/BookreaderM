@@ -1,8 +1,8 @@
-## 2026-12-20 최신 — 최초 실행 온보딩·제스처(PR #23), Import FD/프로필 안정화(PR #24), TXT 리플로우 교착·CI 캐시(PR #25) `main` 병합 완료
+## 2026-12-23 최신 — PR #26·#27 `main` 병합 완료 및 `0.8.4` (code 16) 마무리·보안 패리티 진행
 
-- `0.8.3`(code 15, `fc4a72f0`) 이후 [PR #23](https://github.com/LaceyLuv/BookreaderM/pull/23)(`22941297`), [PR #24](https://github.com/LaceyLuv/BookreaderM/pull/24)(`1cbd399d`), [PR #25](https://github.com/LaceyLuv/BookreaderM/pull/25)(`b07d7ad0`)이 모두 로컬 `./scripts/ci-check.sh`와 원격 `BookReader Mobile Checks` + `BookReader Mobile Device Tests` API 26·34·36 통과 후 `main`에 병합됐다(상세 SHA·실행 ID는 [작업 기록](WORKLOG.md) 참조).
+- `0.8.3`(code 15, `fc4a72f0`) 이후 [PR #23](https://github.com/LaceyLuv/BookreaderM/pull/23)(`22941297`), [PR #24](https://github.com/LaceyLuv/BookreaderM/pull/24)(`1cbd399d`), [PR #25](https://github.com/LaceyLuv/BookreaderM/pull/25)(`b07d7ad0`), [PR #26](https://github.com/LaceyLuv/BookreaderM/pull/26)(`befc08bf`), [PR #27](https://github.com/LaceyLuv/BookreaderM/pull/27)(`ec60fc82`)이 모두 원격 `BookReader Mobile Checks` 및 `BookReader Mobile Device Tests` API 26·34·36 통과 후 `main`에 병합 완료됐다(`main` `ec60fc82` 사후 CI `50620095856`·`50620095886` 모두 `PASS`).
 - Room 9 14개 테이블 스키마·`ReaderSettingsCodec` v1 호환성·콜드 스타트 서재 계약(#1)을 유지했다.
-- 진행 중 후속: [PR #26](https://github.com/LaceyLuv/BookreaderM/pull/26)(`NEON-CODEX reader-gesture-ergonomics`: TXT 글리프 판정·제스처 응답속도·EPUB `viewLifecycleOwner` 가드) 및 `gemini/availability-perf-and-docs-sync`(EPUB/만화 `MISSING`/`CORRUPT` 자동 갱신·서재 아트워크/오프메인 최적화·문서/`required-tests.json` 동기화).
+- 진행 중 후속: [PR #28](https://github.com/LaceyLuv/BookreaderM/pull/28)(`NEON-CODEX epub-comic-bookmarks-and-txt-cache`: EPUB/만화 북마크 자동 라벨·페이지네이션/로드 경합 및 `TxtCanonicalCache` `FileChannel` 종료 경합 수정) 및 `gemini/release-0-8-4-hardening-and-gates`(표지/글꼴 URI 동일 UID·권한 검증 패리티, `required-tests.json` 동기화, `0.8.4`/code 16 범프, 문서 최신화).
 - 실기기 업데이트 설치·터치/성능·TalkBack·16KB 실제 OS·신규 서명 APK(`0.8.4` / code 16) 및 공개 배포 검증은 `NOT_RUN`이며 전체 출시 판정은 `BLOCKED`를 유지한다.
 
 ## 2026-11-28 — Issue #3 (Phase 4-2) 책·사용자 글꼴 원본 선택 백업 및 재개 커밋 구현·자동 검증 완료

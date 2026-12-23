@@ -1,4 +1,20 @@
-## 2026-12-20 최초 실행 2단계 온보딩·설정 제스처(PR #23), Import FD/프로필 안정화(PR #24), TXT 리플로우 교착·CI 캐시(PR #25) 및 아카이브 가용성/서재 성능 개선
+## 2026-12-23 `0.8.4` (code 16) 준비 — PR #26·#27 `main` 통합 확인, 표지/글꼴 URI 보안 패리티 및 필수 테스트 게이트 동기화
+
+1. **리더 제스처 사용성·EPUB 생명주기 안정화 ([PR #26](https://github.com/LaceyLuv/BookreaderM/pull/26), `a0c4f94d`+`a2be7e51` → `main` `befc08bf`):**
+   - `ReaderTextHitGeometry.kt` · `ReaderGestureSurface.kt` · `TxtPageContent.kt` · `TxtReaderScreen.kt`: TXT `LONG_PRESS` 글리프 단위 히트 판정(`hitsVisibleText`, 4dp 패딩)으로 빈 줄·줄 끝·하단 여백 롱프레스 설정 열기 및 텍스트 선택 보호, `DOUBLE_TAP` 단일 탭 지연 `minOf(200L, doubleTapTimeoutMillis)` 단축.
+   - `EpubHostFragment.kt`: `DOUBLE_TAP` 기본 대기 `minOf(220L, doubleTapTimeout)` 단축(2번째 `ACTION_DOWN` 시 연장), `pendingMarginCheck` 분리로 JS 마진 체크 중 `ACTION_UP` 드롭/단일 탭 오인 방지, `viewLifecycleOwnerLiveData.value?.lifecycleScope` null-safe 가드 적용.
+   - 검증: PR Checks 2/2 `PASS`, PR/push Device Tests API 26·34·36 6/6 첫 시도 `PASS` (`50609357134`, `50609352052`), `main` 병합 후 `BookReader Mobile Checks` (`50620085759`) + `Device Tests` (`50620085808`) `PASS`.
+2. **EPUB/만화 가용성 패리티·서재 아트워크/오프메인 최적화·문서 동기화 ([PR #27](https://github.com/LaceyLuv/BookreaderM/pull/27), `446af1eb` → `main` `ec60fc82`):**
+   - `ArchiveProgressController.kt` · `AndroidStores.kt` · `EpubReaderController.kt` · `ComicReaderController.kt` · `AppViewModel.kt`: 관리 아카이브 유실/손상 시 `ArchiveSourceException`으로 `MISSING`/`CORRUPT` 자동 갱신 및 서재 새로고침(TXT 패리티).
+   - `AppViewModel.kt` · `AndroidLibraryArtwork.kt` · `EpubAnnotationBridge.kt`: `ensureArtwork` 중복 DB 조회 단락, EPUB `cacheDirectory`+`sourceSha256` 캐시 워밍·만화 `BoundedZip` 재사용, `epub-annotation-anchor.js` 오프메인 지연 로드 + `@Volatile` 캐시.
+   - 검증: 로컬 `./scripts/ci-check.sh` exit 0 (`PASS`), PR Checks 2/2 `PASS`, PR/push Device Tests API 26·34·36 6/6 첫 시도 `PASS` (`50610374097`, `50610368909`), `main` 병합 후 `BookReader Mobile Checks` (`50620095856`) + `Device Tests` (`50620095886`) `PASS`.
+3. **차기 `0.8.4` (code 16) 마무리 및 병렬 안정화 (`gemini/release-0-8-4-hardening-and-gates` + [PR #28](https://github.com/LaceyLuv/BookreaderM/pull/28)):**
+   - `BookCoverStore.kt` · `UserFontStore.kt` · `ManagedImportAndroidTest.kt`: 표지/사용자 글꼴 가져오기 시 동일 UID 프로바이더 차단 및 `FLAG_GRANT_READ_URI_PERMISSION` 명시 확인(`AndroidManagedImportFiles` 보안 패리티) + 회귀 계측 테스트 추가.
+   - `scripts/required-tests.json` · `androidApp/build.gradle.kts`: PR #26 신규 단위 1건 + 계측 6건 및 표지/글꼴 URI 보안 계측 1건 등록(`android-unit` 96→97, `android-device` 94→101), `versionCode = 16` / `versionName = "0.8.4"` 범프(Room 9·`ReaderSettingsCodec` v1 유지).
+   - 병렬 위임 [PR #28](https://github.com/LaceyLuv/BookreaderM/pull/28)(`NEON-CODEX epub-comic-bookmarks-and-txt-cache`): EPUB/만화 북마크 자동 라벨·페이지네이션 누적·로드 경합 및 `TxtCanonicalCache` 참조 카운트 `FileChannel` 종료 경합 수정.
+   - `0.8.4` 서명 APK 빌드(`build-signed-apk.yml`), 실기기 터치·성능·TalkBack·16KB 실제 OS·공개 배포 검증은 `NOT_RUN`(출시 판정 `BLOCKED` 유지).
+
+## 2026-12-20 최초 실행 2단계 온보딩·설정 제스처(PR #23), Import FD/프로필 안정화(PR #24), TXT 리플로우 교착·CI 캐시(PR #25)
 
 1. **최초 실행 2단계 온보딩 & 설정 제스처 ([PR #23](https://github.com/LaceyLuv/BookreaderM/pull/23), `4a04c4c0` → `main` `22941297`):**
    - `ReaderSettings.kt` · `ReaderSettingsDao.kt` · `ReaderSettingsRepository.kt`: v1 JSON 호환 `ReaderSettingsGesture`(`DOUBLE_TAP` / `LONG_PRESS`) 및 빈 서재 CAS 전역 저장(`loadGlobal` / `saveGlobal`) 추가(Room 9 스키마 유지).
@@ -13,9 +29,6 @@
    - `TxtPageContent.kt` · `TxtReaderController.kt` · `TxtReaderScreen.kt` · `TxtPageIndex.kt`: `TxtPageLayoutKey`에서 중복 `insets`·색상 제거, `key(engine)` + 활성 엔진 기준 `lastVerifiedPage` 검증으로 1줄 미만 높이 변화 시 `REFLOWING` 영구 교착 차단, `requiresLayoutReflow()`로 테마/제스처/밝기 등 비레이아웃 설정 변경 시 불필요 리플로우 제거.
    - `scripts/required-tests.json` · `.github/workflows/{mobile-ci,mobile-device-tests,build-signed-apk}.yml`: PR #23 신규 10건 + P0-1 회귀 2건(`TxtReaderControllerTest`, `TxtPageReflowTest`) 등록 및 `cache: 'gradle'` + ENOSPC `sudo` 후 소유권 복구 추가.
    - 검증: 로컬 `./scripts/ci-check.sh` exit 0 (`PASS`), 원격 `BookReader Mobile Checks` 2/2 `PASS`, `BookReader Mobile Device Tests` PR (`50605796447`) API 26·34·36 1차 시도 94/94 `PASS`.
-4. **후속 개선(`gemini/availability-perf-and-docs-sync` + `neon/reader-gesture-ergonomics` PR #26):**
-   - EPUB·만화 원본 유실/손상 시 `MISSING`/`CORRUPT` 자동 갱신(`ArchiveSourceException` + `AppViewModel.observeReaderAvailability`), `AppViewModel.ensureArtwork` 중복 DB 조회 단축, `AndroidLibraryArtwork` EPUB 보호 캐시 워밍·만화 ZIP 재사용, `EpubAnnotationBridge` 오프메인 지연 스크립트 로드, `BaselineProfileRulesTest` 등 필수 테스트 등록.
-   - 실기기 터치·성능·TalkBack·16KB 실제 OS·서명 배포 검증은 `NOT_RUN`(출시 판정 `BLOCKED` 유지).
 
 ## 2026-11-28 `0.8.3` (code 15) 열기·페이지 넘김 속도 4단계 구조 전면 최적화 및 서명 APK 검증
 
