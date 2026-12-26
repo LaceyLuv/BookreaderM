@@ -1,10 +1,14 @@
 package org.bookreader.mobile.library
 
+import android.content.ContentResolver
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.CancellationSignal
+import android.os.Process
 import android.os.StatFs
 import android.system.Os
 import android.system.OsConstants
@@ -22,10 +26,24 @@ import kotlinx.coroutines.sync.withLock
 
 /** Automatic covers are disposable; chosen covers stay in durable storage. Originals are never written. */
 class BookCoverStore private constructor(context: Context) {
-    private val resolver=context.applicationContext.contentResolver
-    private val automatic=File(context.applicationContext.cacheDir,"library-covers")
-    private val chosen=File(context.applicationContext.filesDir,"library-covers")
-    private val staging=File(context.applicationContext.cacheDir,"library-cover-staging")
+    private val resolver: ContentResolver
+    private val packageManager: PackageManager
+    private val hasReadGrant: (Uri) -> Boolean
+    private val automatic: File
+    private val chosen: File
+    private val staging: File
+    init {
+        val app = context.applicationContext
+        resolver = app.contentResolver
+        packageManager = app.packageManager
+        hasReadGrant = { uri ->
+            app.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+        automatic = File(app.cacheDir, "library-covers")
+        chosen = File(app.filesDir, "library-covers")
+        staging = File(app.cacheDir, "library-cover-staging")
+    }
     private val operations=Mutex()
     private val memory=object:LruCache<String,Bitmap>(8*1024*1024) {
         override fun sizeOf(key:String,value:Bitmap)=value.allocationByteCount
@@ -59,7 +77,7 @@ class BookCoverStore private constructor(context: Context) {
     }
     suspend fun import(uri:Uri):String=withContext(Dispatchers.IO) {
         operations.withLock { withTimeout(30_000) {
-            require(uri.scheme=="content" && !uri.authority.isNullOrBlank() && uri.userInfo==null && uri.fragment==null) { "파일 선택기로 표지를 선택하세요." }
+            requireExternalReadAccess(uri)
             check(staging.mkdirs() || staging.isDirectory)
             val source=File.createTempFile("input-",".image",staging)
             try {
@@ -67,6 +85,13 @@ class BookCoverStore private constructor(context: Context) {
                 stage(true) { BoundedCoverImage.transcode(source,it) }
             } finally { source.delete() }
         } }
+    }
+    private fun requireExternalReadAccess(uri:Uri) {
+        require(uri.scheme=="content" && !uri.authority.isNullOrBlank() && uri.userInfo==null && uri.fragment==null) { "파일 선택기로 표지를 선택하세요." }
+        @Suppress("DEPRECATION")
+        val provider=packageManager.resolveContentProvider(uri.authority!!,0)
+        require(provider?.applicationInfo?.uid!=Process.myUid()) { "앱 내부 경로는 표지로 선택할 수 없습니다." }
+        require(hasReadGrant(uri)) { "표지 파일 읽기 권한이 없습니다." }
     }
     private suspend fun stage(user:Boolean,write:suspend (File)->Unit):String {
         val root=if(user)chosen else automatic

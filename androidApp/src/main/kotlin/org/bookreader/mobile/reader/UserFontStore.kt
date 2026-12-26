@@ -1,9 +1,12 @@
 package org.bookreader.mobile.reader
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.CancellationSignal
+import android.os.Process
 import android.os.StatFs
 import android.provider.OpenableColumns
 import android.system.Os
@@ -38,7 +41,7 @@ class UserFontStore(context: Context) {
     suspend fun import(uri: Uri): UserFont = withContext(Dispatchers.IO) {
         operations.withLock {
             withTimeout(60_000) {
-                require(uri.scheme == "content" && uri.userInfo == null) { "파일 선택기로 글꼴을 선택하세요." }
+                requireExternalReadAccess(uri)
                 check(root.mkdirs() || root.isDirectory)
                 // Only abandoned font staging directories; never touch books or registered fonts.
                 root.listFiles().orEmpty().filter { it.name.startsWith(".import-") }.forEach { it.deleteRecursively() }
@@ -115,6 +118,18 @@ class UserFontStore(context: Context) {
             check(File(root, id).deleteRecursively()) { "글꼴을 삭제하지 못했습니다." }
             if (root.exists()) sync(root)
         }
+    }
+    private fun requireExternalReadAccess(uri: Uri) {
+        require(uri.scheme == "content" && !uri.authority.isNullOrBlank() && uri.userInfo == null && uri.fragment == null) {
+            "파일 선택기로 글꼴을 선택하세요."
+        }
+        @Suppress("DEPRECATION")
+        val provider = app.packageManager.resolveContentProvider(uri.authority!!, 0)
+        require(provider?.applicationInfo?.uid != Process.myUid()) { "앱 내부 경로는 글꼴로 선택할 수 없습니다." }
+        require(
+            app.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
+                PackageManager.PERMISSION_GRANTED,
+        ) { "글꼴 파일 읽기 권한이 없습니다." }
     }
     private fun sync(directory: File) {
         val descriptor = Os.open(directory.path, OsConstants.O_RDONLY, 0)

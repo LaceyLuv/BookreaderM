@@ -349,6 +349,27 @@ class ManagedImportAndroidTest {
         } catch (failure: ImportFailure) { assertEquals(ImportErrorCode.PERMISSION_DENIED, failure.code) }
     }
 
+    @Test fun coverAndFontStoresRejectOwnUidAndUngrantedUris() = runBlocking {
+        val ownUri = Uri.parse("content://org.bookreader.mobile.private-test/private.txt")
+        val ungrantedUri = document("ungranted")
+        val fragmentUri = Uri.parse("content://org.bookreader.mobile.test/font#frag")
+        val fileUri = Uri.parse("file:///sdcard/font.ttf")
+        val coverStore = BookCoverStore.get(target)
+        val fontStore = org.bookreader.mobile.reader.UserFontStore(target)
+        target.grantUriPermission(target.packageName, ownUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        target.revokeUriPermission(ungrantedUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            listOf(ownUri, ungrantedUri, fragmentUri, fileUri).forEach { uri ->
+                val coverFailure = runCatching { coverStore.import(uri) }.exceptionOrNull()
+                assertTrue("Expected IllegalArgumentException for cover $uri, got $coverFailure", coverFailure is IllegalArgumentException)
+                val fontFailure = runCatching { fontStore.import(uri) }.exceptionOrNull()
+                assertTrue("Expected IllegalArgumentException for font $uri, got $fontFailure", fontFailure is IllegalArgumentException)
+            }
+        } finally {
+            target.revokeUriPermission(ownUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
     @Test fun ungrantedAndAmbiguousIntentsAreRejectedWithoutLibraryChange() {
         val initial = books().map { it.id }
         val uri = document("ungranted")

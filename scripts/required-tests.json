@@ -383,6 +383,10 @@
     [
       "org.bookreader.mobile.ui.AppViewModelTest",
       "epubAndComicSourceUnavailableMarksBookAndRefreshesLibrary"
+    ],
+    [
+      "org.bookreader.mobile.reader.ReaderTextHitGeometryTest",
+      "paddedRectMatchesGlyphInteriorAndBorderButRejectsBlankAndEmptyLines"
     ]
   ],
   "shared-jvm": [
@@ -1255,6 +1259,34 @@
     [
       "org.bookreader.mobile.reader.TxtPageReflowTest",
       "subLineViewportChangeAndThemeToggleNeverDeadlockReflow"
+    ],
+    [
+      "org.bookreader.mobile.reader.ReaderGestureSurfaceTest",
+      "shortLineTrailingSpaceOpensSettings"
+    ],
+    [
+      "org.bookreader.mobile.reader.ReaderGestureSurfaceTest",
+      "emptyLineOpensSettings"
+    ],
+    [
+      "org.bookreader.mobile.reader.ReaderGestureSurfaceTest",
+      "spaceBelowLastLineOpensSettings"
+    ],
+    [
+      "org.bookreader.mobile.reader.ReaderGestureSurfaceTest",
+      "visibleGlyphKeepsSelectionPriority"
+    ],
+    [
+      "org.bookreader.mobile.reader.TxtReaderFlowTest",
+      "pageHeadingWhitespaceOpensSettingsButHeadingTextKeepsReadingPosition"
+    ],
+    [
+      "org.bookreader.mobile.epub.EpubReaderFlowTest",
+      "longPressOnEpubWhitespaceOpensSettingsAndSideTapStillTurnsPage"
+    ],
+    [
+      "org.bookreader.mobile.importing.ManagedImportAndroidTest",
+      "coverAndFontStoresRejectOwnUidAndUngrantedUris"
     ]
   ],
   "android-host": [
