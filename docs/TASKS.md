@@ -1,9 +1,9 @@
-## 2026-12-23 최신 — PR #26·#27 `main` 병합 완료 및 `0.8.4` (code 16) 마무리·보안 패리티 진행
+## 2026-12-26 최신 — `0.8.4` (code 16) `main` 통합(`9ea956b1`) 및 서명 Release APK 검증 완료
 
-- `0.8.3`(code 15, `fc4a72f0`) 이후 [PR #23](https://github.com/LaceyLuv/BookreaderM/pull/23)(`22941297`), [PR #24](https://github.com/LaceyLuv/BookreaderM/pull/24)(`1cbd399d`), [PR #25](https://github.com/LaceyLuv/BookreaderM/pull/25)(`b07d7ad0`), [PR #26](https://github.com/LaceyLuv/BookreaderM/pull/26)(`befc08bf`), [PR #27](https://github.com/LaceyLuv/BookreaderM/pull/27)(`ec60fc82`)이 모두 원격 `BookReader Mobile Checks` 및 `BookReader Mobile Device Tests` API 26·34·36 통과 후 `main`에 병합 완료됐다(`main` `ec60fc82` 사후 CI `50620095856`·`50620095886` 모두 `PASS`).
-- Room 9 14개 테이블 스키마·`ReaderSettingsCodec` v1 호환성·콜드 스타트 서재 계약(#1)을 유지했다.
-- 진행 중 후속: [PR #28](https://github.com/LaceyLuv/BookreaderM/pull/28)(`NEON-CODEX epub-comic-bookmarks-and-txt-cache`: EPUB/만화 북마크 자동 라벨·페이지네이션/로드 경합 및 `TxtCanonicalCache` `FileChannel` 종료 경합 수정) 및 `gemini/release-0-8-4-hardening-and-gates`(표지/글꼴 URI 동일 UID·권한 검증 패리티, `required-tests.json` 동기화, `0.8.4`/code 16 범프, 문서 최신화).
-- 실기기 업데이트 설치·터치/성능·TalkBack·16KB 실제 OS·신규 서명 APK(`0.8.4` / code 16) 및 공개 배포 검증은 `NOT_RUN`이며 전체 출시 판정은 `BLOCKED`를 유지한다.
+- `0.8.3`(code 15, `fc4a72f0`) 이후 [PR #23](https://github.com/LaceyLuv/BookreaderM/pull/23)(`22941297`) ~ [PR #29](https://github.com/LaceyLuv/BookreaderM/pull/29)(`9ea956b1`)까지 7개 PR이 모두 검증 통과 후 `main`에 병합 완료됐다(`main` Checks `51872151145` PASS; 상세 SHA·실행 ID는 [작업 기록](WORKLOG.md) 참조).
+- `BookReader Mobile Signed Release APK` (`51872188692`, job `160371791084`)에서 동일 영구 서명키로 빌드·감사한 `BookreaderM-0.8.4-code16-signed.apk` (`11,117,398` bytes, `sha256:3c637e6b673ebdb5a11a2734c1590e2ec1aea17dfe42ae83b6ea7b8f1665ba52`, 아티팩트 `17881984248`) 재다운로드 대조까지 **PASS** 했다([설치 APK 안내](INSTALLABLE_APK.md)).
+- 후속 정리(`gemini/0-8-4-apk-evidence-and-gates`): PR #28 신규 단위 테스트 9건 `required-tests.json` 등록(`android-unit` 97→106), API 26 최초 전체화면 시스템 안내창(`immersive_mode_confirmations confirmed`) 억제, `0.8.4` APK 문서 최신화.
+- 실기기 업데이트 설치·온보딩/제스처/북마크/성능 체감·TalkBack·16KB 실제 OS 및 공개 배포 검증은 `NOT_RUN`이며 전체 출시 판정은 `BLOCKED`를 유지한다.
 
 ## 2026-11-28 — Issue #3 (Phase 4-2) 책·사용자 글꼴 원본 선택 백업 및 재개 커밋 구현·자동 검증 완료
 

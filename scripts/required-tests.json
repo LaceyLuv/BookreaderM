@@ -387,6 +387,42 @@
     [
       "org.bookreader.mobile.reader.ReaderTextHitGeometryTest",
       "paddedRectMatchesGlyphInteriorAndBorderButRejectsBlankAndEmptyLines"
+    ],
+    [
+      "org.bookreader.mobile.reader.ArchiveBookmarkLabelsTest",
+      "epubLabelCombinesSanitizedTitlePositionAndProgressionFallback"
+    ],
+    [
+      "org.bookreader.mobile.reader.ArchiveBookmarkLabelsTest",
+      "epubLabelTruncatesLongTitlesWithinBoundWithoutSplittingSurrogates"
+    ],
+    [
+      "org.bookreader.mobile.reader.ArchiveBookmarkLabelsTest",
+      "comicLabelUsesOneBasedPageFractionAndRejectsInvalidRanges"
+    ],
+    [
+      "org.bookreader.mobile.reader.ArchiveBookmarkControllerTest",
+      "pagesAccumulateInOrderAndStopAtOneThousand"
+    ],
+    [
+      "org.bookreader.mobile.reader.ArchiveBookmarkControllerTest",
+      "latePageCannotOverwriteRefreshAndErrorsPreserveRows"
+    ],
+    [
+      "org.bookreader.mobile.reader.ArchiveBookmarkControllerTest",
+      "closeWaitsForLoadCancellationAndRejectsNewRequests"
+    ],
+    [
+      "org.bookreader.mobile.reader.ArchiveBookmarkControllerTest",
+      "addBookmarkSendsLabelsForTheSavedLocator"
+    ],
+    [
+      "org.bookreader.mobile.reader.TxtCanonicalCacheTest",
+      "independentReadsKeepTemporaryAndCanonicalHandlesUntilTheirLastRelease"
+    ],
+    [
+      "org.bookreader.mobile.reader.TxtCanonicalCacheTest",
+      "failedIndependentReadReleasesItsLease"
     ]
   ],
   "shared-jvm": [
