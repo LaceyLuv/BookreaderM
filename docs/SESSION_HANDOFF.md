@@ -1,8 +1,13 @@
-## 2026-12-23 최신 — PR #23~#27 `main` 통합 완료(`ec60fc82`) 및 `0.8.4` (code 16) 마무리 웨이브
+## 2026-12-26 최신 — `0.8.4` (code 16) `main` 통합(`9ea956b1`) 및 서명 Release APK 검증 완료
 
-- **현재 상태**: `main` `ec60fc82` 기준으로 [PR #23](https://github.com/LaceyLuv/BookreaderM/pull/23)(`22941297`), [PR #24](https://github.com/LaceyLuv/BookreaderM/pull/24)(`1cbd399d`), [PR #25](https://github.com/LaceyLuv/BookreaderM/pull/25)(`b07d7ad0`), [PR #26](https://github.com/LaceyLuv/BookreaderM/pull/26)(`befc08bf`), [PR #27](https://github.com/LaceyLuv/BookreaderM/pull/27)(`ec60fc82`)이 모두 `main`에 병합됐고, 최신 `main` 사후 CI `BookReader Mobile Checks` (`50620095856`)와 `BookReader Mobile Device Tests` API 26·34·36 (`50620095886`) 모두 `PASS`했다. Room 9 14개 테이블·`ReaderSettingsCodec` v1 유지.
-- **최신 서명 APK 상태**: 현재 마지막 서명 Release APK는 `0.8.3`(code 15, `fc4a72f0`) 기준 산출물이며, `0.8.4` (code 16) 서명 Release APK 빌드는 [PR #28](https://github.com/LaceyLuv/BookreaderM/pull/28) 및 `gemini/release-0-8-4-hardening-and-gates` 병합 승인 후 `build-signed-apk.yml` 실행 대기(`NOT_RUN`) 상태다.
-- **미실행 / 다음 작업**: 진행 중인 [PR #28](https://github.com/LaceyLuv/BookreaderM/pull/28)(EPUB/만화 북마크 자동 라벨·페이지네이션/로드 경합·`TxtCanonicalCache` `FileChannel` 종료 경합) 및 `gemini/release-0-8-4-hardening-and-gates`(표지/글꼴 URI 보안 패리티·필수 테스트 게이트 동기화·`0.8.4`/code 16 범프) 검수·승인 병합, 승인 시 `0.8.4` 서명 Release APK 생성, 열린 [PR #22](https://github.com/LaceyLuv/BookreaderM/pull/22)(`AGENTS.md`/`GEMINI.md`) 및 PC 저장소(`LaceyLuv/bookreader` PR #1/#2) 처리 여부 결정. 실기기·TalkBack·16KB 실제 OS·공개 출시 승인은 `NOT_RUN`(`BLOCKED` 유지).
+- **현재 상태**: `main` `9ea956b1` 기준으로 [PR #23](https://github.com/LaceyLuv/BookreaderM/pull/23)(`22941297`), [PR #24](https://github.com/LaceyLuv/BookreaderM/pull/24)(`1cbd399d`), [PR #25](https://github.com/LaceyLuv/BookreaderM/pull/25)(`b07d7ad0`), [PR #26](https://github.com/LaceyLuv/BookreaderM/pull/26)(`befc08bf`), [PR #27](https://github.com/LaceyLuv/BookreaderM/pull/27)(`ec60fc82`), [PR #28](https://github.com/LaceyLuv/BookreaderM/pull/28)(`2a0c33f4`), [PR #29](https://github.com/LaceyLuv/BookreaderM/pull/29)(`9ea956b1`)이 모두 `main`에 병합 완료됐고 `main` `BookReader Mobile Checks` (`51872151145`) `PASS`를 확인했다. Room 9 14개 테이블·`ReaderSettingsCodec` v1 유지.
+- **최신 서명 Release APK (`51872188692`, 아티팩트 `17881984248`):**
+  - 바로 내려받기(로그인된 브라우저): `https://github.com/LaceyLuv/BookreaderM/actions/runs/51872188692/artifacts/17881984248`
+  - 파일: `BookreaderM-0.8.4-code16-signed.apk` (**`11,117,398` bytes**, `sha256:3c637e6b673ebdb5a11a2734c1590e2ec1aea17dfe42ae83b6ea7b8f1665ba52`)
+  - 소스: `main` `9ea956b1a648b2e85f9649947ac226d078fd370e` (`r8_minified = true`, `dex_count = 1`, `baseline_profile_bytes = 8,227`)
+  - 영구 정식 서명 인증서 SHA-256: `c86301d1b3556040d5d1edda2e5755514387ff7fea4a1954785fa1c178d62537` (`0.8.0`~`0.8.3` 동일 키 — 기존 앱 삭제 없이 덮어쓰기 업데이트 가능)
+  - `scripts/audit-apk.py` 서명 필수 모드·v2/v3 서명·16KB ELF/ZIP 정렬·권한·비디버그·핵심 7개 R8 DEX 심볼·재다운로드 해시 대조 모두 **PASS** ([설치 안내](INSTALLABLE_APK.md)). 공개 GitHub Release 미게시.
+- **미실행 / 다음 작업**: `gemini/0-8-4-apk-evidence-and-gates` (PR #28 단위 테스트 9건 `required-tests.json` 등록·API 26 `immersive_mode_confirmations` 안정화·문서 최신화) 검수/승인 병합, 열린 [PR #22](https://github.com/LaceyLuv/BookreaderM/pull/22)(`AGENTS.md`/`GEMINI.md`) 및 PC 저장소(`LaceyLuv/bookreader` PR #1/#2) 처리 여부 결정. 실기기 업데이트 설치·온보딩/제스처/북마크/성능·TalkBack·16KB 실제 OS·공개 출시 승인은 `NOT_RUN`(`BLOCKED` 유지).
 
 ## 2026-11-28 이전 — `0.8.3` (code 15) 열기·페이지 넘김 속도 4단계 전면 최적화 병합 및 서명 APK 검증 완료
 

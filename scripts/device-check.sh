@@ -45,6 +45,8 @@ run_logged device-state adb get-state
 run_logged device-build adb shell getprop ro.build.fingerprint
 run_logged device-api adb shell getprop ro.build.version.sdk
 run_logged device-abi adb shell getprop ro.product.cpu.abi
+# Pre-confirm Android's one-time fullscreen cling so API 26 system_server does not intercept Focus Mode swipe tests.
+run_logged dismiss-immersive-cling adb shell settings put secure immersive_mode_confirmations confirmed || true
 run_logged android-tasks ./gradlew --no-daemon --console=plain :androidApp:tasks --all
 if ! awk '{print $1}' "$evidence_dir/android-tasks.log" | grep -Fx connectedDebugAndroidTest >/dev/null; then
   printf 'FAIL required task androidApp:connectedDebugAndroidTest not present\n' | tee -a "$evidence_dir/results.txt"

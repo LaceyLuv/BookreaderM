@@ -1,4 +1,23 @@
-## 2026-12-23 `0.8.4` (code 16) 준비 — PR #26·#27 `main` 통합 확인, 표지/글꼴 URI 보안 패리티 및 필수 테스트 게이트 동기화
+## 2026-12-26 `0.8.4` (code 16) `main` 통합(`9ea956b1`), 서명 Release APK 검증 완료 및 테스트 게이트·에뮬레이터 보강
+
+1. **EPUB/만화 북마크·`TxtCanonicalCache` 채널 경합 수정 ([PR #28](https://github.com/LaceyLuv/BookreaderM/pull/28), `e7d9b626`+`7d5876f8` → `main` `2a0c33f4`):**
+   - `ArchiveBookmarkLabels.kt` · `EpubReaderController.kt` · `ComicReaderController.kt`: 제어문자 제거·UTF-16 서로게이트 안전 200자 제한 자동 라벨, 공용 `ArchiveBookmarkController` (`more=true` 1,000건 누적·세대 번호 구세대 응답 무시·`close()` `SupervisorJob.cancelAndJoin()`).
+   - `TxtCanonicalCache.kt` · `TxtCanonicalCacheTest.kt` · `ArchiveBookmarkControllerTest.kt`: `channelLock` 참조 카운트 임대(`ManagedChannel`)로 `temporary -> canonical` rename 및 `close()` 중 `readRangeIndependent()` `AsynchronousCloseException` 경합 제거(`close()` 이후 `ClosedChannelException` fail-closed).
+   - 검증: PR Checks 2/2 `PASS` (`51321515175`, `51321501693`), push Device Tests API 26·34·36 3/3 1차 `PASS` (`51321501573`), PR Device Tests (`51321515282`) 1차 API 26 (`158545652672`) `TxtReaderFlowTest.focusModeToolbarToggleAndHorizontalPageSwipesPreserveProgress:1655` 실패(Android 8.0 최초 전체화면 `system_server` PID 1647 `ImmersiveModeConfirmation` 오버레이 간섭 보존) 후 `--failed` 재실행 (`158561819463`) `PASS`.
+2. **표지/글꼴 URI 보안 패리티·필수 테스트 게이트·`0.8.4` 범프 ([PR #29](https://github.com/LaceyLuv/BookreaderM/pull/29), `3ae48f03` → `main` `9ea956b1`):**
+   - `BookCoverStore.kt` · `UserFontStore.kt` · `ManagedImportAndroidTest.kt`: 동일 UID 프로바이더 차단 + `FLAG_GRANT_READ_URI_PERMISSION` 명시 검증 + 회귀 계측 테스트 추가(`BookCoverStore` 싱글턴 `StaticFieldLeak` 0건 유지).
+   - `scripts/required-tests.json` · `androidApp/build.gradle.kts`: `android-unit` 96→97, `android-device` 94→101, `versionCode = 16` / `versionName = "0.8.4"`(Room 9·`ReaderSettingsCodec` v1 유지).
+   - 검증: 로컬 `./scripts/ci-check.sh` exit 0 (`PASS`), PR Checks 2/2 `PASS` (`51324189341`, `51324177037`), PR/push Device Tests API 26·34·36 6/6 1차 시도 `PASS` (`51324189232`, `51324176989`), `main` Checks (`51872151145`) `PASS` (`main` Device Tests `51872151203` API 36 `160371661906` 외부 KSP 저장소 일시 조회 실패 `BLOCKED_ENV` 보존).
+3. **서명 Release APK 실행 `51872188692` (`9ea956b1a648b2e85f9649947ac226d078fd370e`, job `160371791084`, 1차 시도 `PASS`):**
+   - 아티팩트 `BookreaderM-signed-release-apk` (ID `17881984248`, ZIP `8,108,441` bytes, `sha256:151034b5a323e17a76fe4c2a8fe90229518b3910381a0f35973f90fe8081fbe3`, 공개 Release 미게시).
+   - 재다운로드 직접 대조 PASS: `BookreaderM-0.8.4-code16-signed.apk` (**`11,117,398` bytes**, `sha256:3c637e6b673ebdb5a11a2734c1590e2ec1aea17dfe42ae83b6ea7b8f1665ba52`), 인증서 SHA-256 `c86301d1b3556040d5d1edda2e5755514387ff7fea4a1954785fa1c178d62537`(`0.8.0`~`0.8.3` 동일), `r8_minified = true`, `dex_count = 1`, `baseline_profile_bytes = 8,227`, v2/v3·4 ABI/8 ELF 및 ZIP 16KB 정렬·권한·비디버그·7개 핵심 R8 심볼 감사 모두 `PASS`.
+4. **후속 게이트·문서 동기화 (`gemini/0-8-4-apk-evidence-and-gates`):**
+   - `scripts/required-tests.json`: PR #28 신규 단위 테스트 9건 등록(`android-unit` 97→106).
+   - `scripts/device-check.sh`: 계측 시작 전 `adb shell settings put secure immersive_mode_confirmations confirmed` 적용으로 API 26 최초 전체화면 시스템 안내창 간섭 제거.
+   - `docs/INSTALLABLE_APK.md` · `docs/SESSION_HANDOFF.md` · `docs/WORKLOG.md` · `docs/TASKS.md` · `README.md`: 검증된 `0.8.4` 서명 APK 메타데이터·다운로드 링크 동기화.
+   - 실기기 설치·온보딩/제스처/북마크/성능·TalkBack·16KB 실제 OS·공개 배포 검증은 `NOT_RUN`(출시 판정 `BLOCKED` 유지).
+
+## 2026-12-23 PR #26·#27 `main` 통합 (`befc08bf`, `ec60fc82`)
 
 1. **리더 제스처 사용성·EPUB 생명주기 안정화 ([PR #26](https://github.com/LaceyLuv/BookreaderM/pull/26), `a0c4f94d`+`a2be7e51` → `main` `befc08bf`):**
    - `ReaderTextHitGeometry.kt` · `ReaderGestureSurface.kt` · `TxtPageContent.kt` · `TxtReaderScreen.kt`: TXT `LONG_PRESS` 글리프 단위 히트 판정(`hitsVisibleText`, 4dp 패딩)으로 빈 줄·줄 끝·하단 여백 롱프레스 설정 열기 및 텍스트 선택 보호, `DOUBLE_TAP` 단일 탭 지연 `minOf(200L, doubleTapTimeoutMillis)` 단축.
@@ -8,11 +27,6 @@
    - `ArchiveProgressController.kt` · `AndroidStores.kt` · `EpubReaderController.kt` · `ComicReaderController.kt` · `AppViewModel.kt`: 관리 아카이브 유실/손상 시 `ArchiveSourceException`으로 `MISSING`/`CORRUPT` 자동 갱신 및 서재 새로고침(TXT 패리티).
    - `AppViewModel.kt` · `AndroidLibraryArtwork.kt` · `EpubAnnotationBridge.kt`: `ensureArtwork` 중복 DB 조회 단락, EPUB `cacheDirectory`+`sourceSha256` 캐시 워밍·만화 `BoundedZip` 재사용, `epub-annotation-anchor.js` 오프메인 지연 로드 + `@Volatile` 캐시.
    - 검증: 로컬 `./scripts/ci-check.sh` exit 0 (`PASS`), PR Checks 2/2 `PASS`, PR/push Device Tests API 26·34·36 6/6 첫 시도 `PASS` (`50610374097`, `50610368909`), `main` 병합 후 `BookReader Mobile Checks` (`50620095856`) + `Device Tests` (`50620095886`) `PASS`.
-3. **차기 `0.8.4` (code 16) 마무리 및 병렬 안정화 (`gemini/release-0-8-4-hardening-and-gates` + [PR #28](https://github.com/LaceyLuv/BookreaderM/pull/28)):**
-   - `BookCoverStore.kt` · `UserFontStore.kt` · `ManagedImportAndroidTest.kt`: 표지/사용자 글꼴 가져오기 시 동일 UID 프로바이더 차단 및 `FLAG_GRANT_READ_URI_PERMISSION` 명시 확인(`AndroidManagedImportFiles` 보안 패리티) + 회귀 계측 테스트 추가.
-   - `scripts/required-tests.json` · `androidApp/build.gradle.kts`: PR #26 신규 단위 1건 + 계측 6건 및 표지/글꼴 URI 보안 계측 1건 등록(`android-unit` 96→97, `android-device` 94→101), `versionCode = 16` / `versionName = "0.8.4"` 범프(Room 9·`ReaderSettingsCodec` v1 유지).
-   - 병렬 위임 [PR #28](https://github.com/LaceyLuv/BookreaderM/pull/28)(`NEON-CODEX epub-comic-bookmarks-and-txt-cache`): EPUB/만화 북마크 자동 라벨·페이지네이션 누적·로드 경합 및 `TxtCanonicalCache` 참조 카운트 `FileChannel` 종료 경합 수정.
-   - `0.8.4` 서명 APK 빌드(`build-signed-apk.yml`), 실기기 터치·성능·TalkBack·16KB 실제 OS·공개 배포 검증은 `NOT_RUN`(출시 판정 `BLOCKED` 유지).
 
 ## 2026-12-20 최초 실행 2단계 온보딩·설정 제스처(PR #23), Import FD/프로필 안정화(PR #24), TXT 리플로우 교착·CI 캐시(PR #25)
 
